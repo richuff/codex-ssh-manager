@@ -1,0 +1,20 @@
+{
+  "name": "codex-local",
+  "interface": {
+    "displayName": "Codex Local Plugins"
+  },
+  "plugins": [
+    {
+      "name": "ssh-manager",
+      "source": {
+        "source": "local",
+        "path": "."
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

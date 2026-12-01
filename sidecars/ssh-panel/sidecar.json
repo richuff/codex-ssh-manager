@@ -1,0 +1,7 @@
+{
+  "command": "node",
+  "args": ["server.mjs"],
+  "restart_policy": "always",
+  "display_name": "SSH Manager",
+  "description": "本地 SSH 面板后端（Codex 不使用 sidecar，此文件仅保留给兼容宿主）"
+}

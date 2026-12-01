@@ -1,0 +1,31 @@
+{
+  "name": "ssh-manager",
+  "version": "1.1.0",
+  "description": "Manage SSH servers, persistent shell sessions, and remote commands from Codex. Ships a local web dashboard for servers, sessions, terminal, health checks, and command history.",
+  "main": "mcp-server.mjs",
+  "author": {
+    "name": "richuff",
+    "url": "https://github.com/richuff"
+  },
+  "homepage": "https://github.com/richuff/agy-ssh",
+  "repository": "https://github.com/richuff/agy-ssh",
+  "license": "MIT",
+  "keywords": [
+    "ssh", "mcp", "remote", "server", "terminal", "session", "devops", "dashboard"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "SSH Manager",
+    "shortDescription": "SSH servers, sessions and a terminal dashboard",
+    "longDescription": "List configured SSH servers, run commands, keep persistent interactive shells that retain their working directory and environment. The dashboard runs as a local web page on 127.0.0.1 and is opened in a browser (not embedded as a Codex panel app).",
+    "developerName": "richuff",
+    "category": "Developer Tools",
+    "defaultPrompt": [
+      "打开 SSH Manager 看板",
+      "列出我配置的 SSH 服务器",
+      "在远程服务器上开启持久化会话并查看当前目录"
+    ],
+    "brandColor": "#1F6FEB"
+  }
+}
