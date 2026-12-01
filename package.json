@@ -1,0 +1,27 @@
+{
+  "name": "codex-ssh-manager",
+  "version": "1.1.0",
+  "description": "SSH server manager with persistent shell sessions, MCP tools and an interactive MCP App dashboard for Codex",
+  "main": "mcp-server.mjs",
+  "scripts": {
+    "start": "node mcp-server.mjs",
+    "panel": "node sidecars/ssh-panel/server.mjs",
+    "test": "node test-mcp.mjs"
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
+  },
+  "keywords": [
+    "ssh",
+    "mcp",
+    "codex",
+    "remote",
+    "server",
+    "terminal",
+    "session",
+    "dashboard",
+    "devops"
+  ],
+  "author": "richuff",
+  "license": "MIT"
+}
