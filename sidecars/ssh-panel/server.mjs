@@ -52,6 +52,10 @@ const AUDIT_LOG = path.join(DATA_DIR, "audit.log");
 const LEGACY_HISTORY_FILE = path.join(DATA_DIR, "history.json");
 const KNOWN_HOSTS_FILE = path.join(DATA_DIR, "known_hosts.json");
 const HISTORY_FILE_RE = /^history-\d{4}-\d{2}\.jsonl$/;
+// 历史治理：每个自然月最多保留 MAX_HISTORY_PER_FILE 条，且最多保留 MAX_HISTORY_MONTHS 个月，
+// 防止长期运行下历史文件无界增长。上限较宽松，避免误删近期记录。
+const MAX_HISTORY_PER_FILE = 5000;
+const MAX_HISTORY_MONTHS = 12;
 const PORT_FILE = path.join(__dirname, "port.json");
 const PANEL_FILE = path.join(__dirname, "panel.html");
 
@@ -306,6 +310,37 @@ function migrateLegacyHistory() {
     console.error("[codex-ssh] 迁移旧历史失败:", e.message);
   }
 }
+// 历史治理：把每个按月文件裁剪到上限条数，并删除超出保留月数的旧文件。
+// 在启动与定时任务中调用，避免历史文件随时间无界增长。
+function pruneHistory() {
+  try {
+    const now = new Date();
+    const cutoff = new Date(now.getFullYear(), now.getMonth() - MAX_HISTORY_MONTHS + 1, 1);
+    for (const file of historyFiles()) {
+      const full = path.join(DATA_DIR, file);
+      // 依据文件名解析月份，判断是否超出保留窗口
+      const m = file.match(/^history-(\d{4})-(\d{2})\.jsonl$/);
+      if (m) {
+        const fileMonth = new Date(Number(m[1]), Number(m[2]) - 1, 1);
+        if (fileMonth < cutoff) {
+          try { fs.unlinkSync(full); } catch {}
+          continue;
+        }
+      }
+      // 裁剪当月文件：只保留最近的 MAX_HISTORY_PER_FILE 条
+      let lines;
+      try { lines = fs.readFileSync(full, "utf8").split(/\r?\n/); } catch { continue; }
+      const kept = lines.filter((l) => l.trim());
+      if (kept.length <= MAX_HISTORY_PER_FILE) continue;
+      const trimmed = kept.slice(-MAX_HISTORY_PER_FILE);
+      const tmp = full + ".trim." + randomUUID();
+      fs.writeFileSync(tmp, trimmed.join("\n") + "\n", "utf8");
+      fs.renameSync(tmp, full);
+    }
+  } catch (e) {
+    console.error("[codex-ssh] 裁剪历史失败:", e.message);
+  }
+}
 function historyFiles() {
   try {
     return fs.readdirSync(DATA_DIR).filter((f) => HISTORY_FILE_RE.test(f)).sort();
@@ -363,6 +398,9 @@ function countHistory() {
   return loadAllHistory().length;
 }
 migrateLegacyHistory();
+pruneHistory();
+// 定时裁剪历史，避免长时间运行下历史文件无界增长（每小时一次，低频开销）
+setInterval(pruneHistory, 60 * 60 * 1000);
 
 /* ---------------- 页面回显队列（Codex 调用记录，保留最近 100 条） ---------------- */
 // MCP 工具执行的命令与结果会写进这个环形队列，看板轮询后渲染成终端记录，
