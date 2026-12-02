@@ -32,18 +32,50 @@ const DASHBOARD_MIME = "text/html;profile=mcp-app";
 // 默认开启内嵌看板；如果又遇到该崩溃，把 CODEX_SSH_NO_APP=1 设进 MCP 环境即可退回纯网页模式。
 const APP_ENABLED = !/^(1|true|yes)$/i.test(String(process.env.CODEX_SSH_NO_APP || "").trim());
 
-// 获取本地 API 服务端口
+// 获取本地 API 服务端口（带 mtime 缓存，避免高频调用重复读盘）
+let cachedApiPort = null;
+let cachedPortMtime = -1;
 function getApiPort() {
-  // 优先读取 sidecar 写出的 port.json，其次环境变量/默认值
   for (const portFile of [PORT_FILE, path.join(__dirname, "port.json")]) {
-    if (fs.existsSync(portFile)) {
-      try {
+    try {
+      if (fs.existsSync(portFile)) {
+        const mtime = fs.statSync(portFile).mtimeMs;
+        if (cachedApiPort !== null && mtime === cachedPortMtime) return cachedApiPort;
         const data = JSON.parse(fs.readFileSync(portFile, "utf8"));
-        if (data.port) return data.port;
-      } catch (e) {}
-    }
+        if (data.port) {
+          cachedApiPort = data.port;
+          cachedPortMtime = mtime;
+          return cachedApiPort;
+        }
+      }
+    } catch (e) {}
   }
   return Number(process.env.CODEX_SSH_PORT) || 18762;
+}
+
+const MCP_MAX_OUTPUT_CHARS = Math.max(1000, Number(process.env.CODEX_SSH_MCP_MAX_CHARS) || 6000);
+function clampTimeout(val, def = 30000) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return def;
+  return Math.max(1000, Math.min(600000, Math.floor(n)));
+}
+function clampMaxChars(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return MCP_MAX_OUTPUT_CHARS;
+  return Math.max(500, Math.min(50000, Math.floor(n)));
+}
+function cleanMcpOutput(str, maxChars = MCP_MAX_OUTPUT_CHARS) {
+  if (!str) return "";
+  const cleaned = String(str)
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "")
+    .replace(/^\n+|\n+$/g, "");
+  if (cleaned.length <= maxChars) return cleaned;
+  const head = Math.floor(maxChars * 0.4);
+  const tail = maxChars - head;
+  return `${cleaned.slice(0, head)}\n...[truncated ${cleaned.length - maxChars} chars]...\n${cleaned.slice(-tail)}`;
 }
 
 // 确保后端 HTTP 服务可用；Codex 没有 DSH 的 sidecar 概念，因此由 MCP 进程按需拉起。
@@ -92,7 +124,7 @@ function ensureBackend() {
 }
 
 // HTTP 请求封装（自动确保后端服务运行）
-async function apiRequest(method, pathname, body = null) {
+async function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
   await ensureBackend();
   const port = getApiPort();
   return new Promise((resolve, reject) => {
@@ -106,7 +138,7 @@ async function apiRequest(method, pathname, body = null) {
         "Content-Type": "application/json; charset=utf-8",
         ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {}),
       },
-      timeout: 305000,
+      timeout: timeoutMs,
     }, (res) => {
       let data = "";
       res.on("data", (chunk) => (data += chunk));
@@ -126,7 +158,7 @@ async function apiRequest(method, pathname, body = null) {
 
     req.on("timeout", () => {
       req.destroy();
-      reject(new Error("请求 codex-ssh 后端服务超时"));
+      reject(new Error("请求 codex-ssh 后端服务超时（远端命令可能仍在执行）"));
     });
 
     if (payload) req.write(payload);
@@ -341,9 +373,7 @@ function getToolDefinitions() {
         },
         _meta: {
           ui: { resourceUri: DASHBOARD_URI, visibility: ["model", "app"] },
-          // thread 入口让看板出现在 Codex 右侧「打开」菜单，可直接作为标签页打开
           "openai/ui": {
-            entrypoints: [{ type: "thread" }],
             preferredModelDisplayMode: "fullscreen",
           },
           "openai/outputTemplate": DASHBOARD_URI,
@@ -440,22 +470,24 @@ async function handleToolCall(name, args) {
     }
 
     case "ssh_session_send": {
-      const { session, command, timeout, verbose } = args || {};
+      const { session, command, timeout, verbose, maxOutputChars } = args || {};
       if (!session) throw new Error("缺少必需参数: session");
       if (!command) throw new Error("缺少必需参数: command");
+      const cmdTimeout = clampTimeout(timeout);
       const res = await apiRequest("POST", "/api/sessions/send", {
         session,
         command,
-        timeout: timeout || 30000,
+        timeout: cmdTimeout,
         source: "codex",
         tool: "ssh_session_send",
-      });
+      }, Math.max(305000, cmdTimeout + 20000));
       if (res.error) throw new Error(res.error);
       // 后端同时回传短别名，下次直接用别名即可，不必再查表
       return commandResult({
         tool: "ssh_session_send",
         res,
         verbose: !!verbose,
+        maxOutputChars,
         extra: res.alias ? { alias: res.alias } : {},
       });
     }
@@ -478,43 +510,46 @@ async function handleToolCall(name, args) {
     }
 
     case "ssh_execute": {
-      const { server: serverName, command, cwd, timeout, verbose } = args || {};
+      const { server: serverName, command, cwd, timeout, verbose, maxOutputChars } = args || {};
       if (!serverName) throw new Error("缺少必需参数: server");
       if (!command) throw new Error("缺少必需参数: command");
+      const cmdTimeout = clampTimeout(timeout);
       const res = await apiRequest("POST", "/api/exec", {
         server: serverName,
         command,
         cwd: cwd || "",
-        timeout: timeout || 30000,
+        timeout: cmdTimeout,
         source: "codex",
         tool: "ssh_execute",
-      });
+      }, Math.max(305000, cmdTimeout + 20000));
       if (res.error) throw new Error(res.error);
-      return commandResult({ tool: "ssh_execute", res, verbose: !!verbose });
+      return commandResult({ tool: "ssh_execute", res, verbose: !!verbose, maxOutputChars });
     }
 
     case "ssh_batch": {
-      const { server: serverName, commands, cwd, timeout, verbose } = args || {};
+      const { server: serverName, commands, cwd, timeout, verbose, maxOutputChars } = args || {};
       if (!serverName) throw new Error("缺少必需参数: server");
       if (!Array.isArray(commands) || commands.length === 0) {
         throw new Error("缺少必需参数: commands（只读命令数组）");
       }
+      const perCmdTimeout = clampTimeout(timeout);
+      const batchHttpTimeout = Math.max(305000, commands.length * perCmdTimeout + 15000);
       const res = await apiRequest("POST", "/api/batch", {
         server: serverName,
         commands: commands.map((c) => String(c)),
         cwd: cwd || "",
-        timeout: timeout || 30000,
+        timeout: perCmdTimeout,
         source: "codex",
         tool: "ssh_batch",
-      });
+      }, batchHttpTimeout);
       if (res.ok === false && res.error) throw new Error(res.error);
 
+      const limit = clampMaxChars(maxOutputChars);
       const rows = (res.results || []).map((x) => ({
         i: x.index + 1,
         ok: x.ok,
-        exitCode: x.code,
-        // command / stdout 已经出现在文本里，不再重复进 structuredContent
-        stderr: x.stderr || "",
+        exitCode: x.code ?? (x.ok === false ? -1 : 0),
+        stderr: cleanMcpOutput(x.stderr || "", limit),
         duration: x.ms || 0,
       }));
 
@@ -522,7 +557,7 @@ async function handleToolCall(name, args) {
       const lines = rows.map((r) => {
         const raw = (res.results || [])[r.i - 1] || {};
         const head = `[${r.i}] exit ${r.exitCode}`;
-        const body = String(raw.stdout || "").trimEnd();
+        const body = cleanMcpOutput(raw.stdout || "", limit).trimEnd();
         const err = (!r.ok || verbose) && r.stderr.trim()
           ? "\n    " + r.stderr.trimEnd().replace(/\n/g, "\n    ")
           : "";
@@ -569,7 +604,7 @@ async function handleToolCall(name, args) {
 
     case "ssh_history": {
       const { limit = 20, server: serverFilter, search, success } = args || {};
-      const n = Math.min(Math.max(Number(limit) || 20, 1), 5000);
+      const n = Math.min(Math.max(Number(limit) || 20, 1), 100);
       const q = new URLSearchParams({ limit: String(n) });
       if (serverFilter) q.set("server", String(serverFilter));
       if (search) q.set("search", String(search));
@@ -622,8 +657,7 @@ async function handleToolCall(name, args) {
     }
 
     default:
-      // 通用回退：若未专门实现，尝试以命令方式在会话或执行接口中运行
-      throw new Error(`工具 ${name} 在当前版本中暂未注册处理器`);
+      throw Object.assign(new Error(`未知工具: ${name}`), { rpcCode: -32602 });
   }
 }
 
@@ -653,11 +687,12 @@ function formatResult(value, meta, text) {
 }
 
 // 命令类结果：正文只走 content，结构化只留元数据
-function commandResult({ tool, res, verbose, extra = {} }) {
-  const exitCode = res.code ?? 0;
+function commandResult({ tool, res, verbose, maxOutputChars, extra = {} }) {
+  const exitCode = res.code ?? (res.ok === false ? -1 : 0);
   const ok = res.ok !== undefined ? !!res.ok : exitCode === 0;
-  const stdout = res.stdout || "";
-  const stderr = res.stderr || "";
+  const limit = clampMaxChars(maxOutputChars);
+  const stdout = cleanMcpOutput(res.stdout || "", limit);
+  const stderr = cleanMcpOutput(res.stderr || "", limit);
   const alias = res.alias ? { alias: res.alias } : {};
 
   if (!verbose && ok) {
@@ -688,7 +723,7 @@ async function handleMessage(msg) {
   if (!msg || typeof msg !== "object") return;
   const { id, method, params } = msg;
 
-  if (method === "notifications/initialized") {
+  if (method === "notifications/initialized" || method === "notifications/cancelled") {
     // 客户端通知，无需回复
     return;
   }
@@ -734,10 +769,14 @@ async function handleMessage(msg) {
         ? formatResult(out.value, meta, out.text)
         : formatResult(out, meta));
     } catch (err) {
-      sendResponse(id, {
-        isError: true,
-        content: [{ type: "text", text: "执行错误: " + err.message }],
-      });
+      if (err && err.rpcCode) {
+        sendError(id, err.rpcCode, err.message);
+      } else {
+        sendResponse(id, {
+          isError: true,
+          content: [{ type: "text", text: "执行错误: " + err.message }],
+        });
+      }
     }
     return;
   }
@@ -804,13 +843,32 @@ async function handleMessage(msg) {
 }
 
 function sendResponse(id, result) {
-  const payload = JSON.stringify({ jsonrpc: "2.0", id, result });
-  process.stdout.write(payload + "\n");
+  try {
+    const payload = JSON.stringify({ jsonrpc: "2.0", id, result });
+    process.stdout.write(payload + "\n");
+  } catch {}
 }
 
 function sendError(id, code, message) {
-  const payload = JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
-  process.stdout.write(payload + "\n");
+  try {
+    const payload = JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
+    process.stdout.write(payload + "\n");
+  } catch {}
+}
+
+function dispatchMessage(raw) {
+  let msg;
+  try {
+    msg = JSON.parse(raw);
+  } catch (e) {
+    sendError(null, -32700, "Parse error: " + e.message);
+    return;
+  }
+  handleMessage(msg).catch((err) => {
+    if (msg && msg.id !== undefined) {
+      sendError(msg.id, -32603, err?.message || "Internal error");
+    }
+  });
 }
 
 // 标准输入行缓冲流解析
@@ -828,6 +886,7 @@ process.stdin.on("data", (chunk) => {
       const match = inputBuffer.slice(0, headerEnd).match(/Content-Length:\s*(\d+)/i);
       if (!match) {
         inputBuffer = inputBuffer.slice(headerEnd + 4);
+        sendError(null, -32700, "Invalid Content-Length header");
         continue;
       }
       const len = parseInt(match[1], 10);
@@ -835,21 +894,13 @@ process.stdin.on("data", (chunk) => {
       if (inputBuffer.length < totalLen) break;
       const body = inputBuffer.slice(headerEnd + 4, totalLen);
       inputBuffer = inputBuffer.slice(totalLen);
-      try {
-        const msg = JSON.parse(body);
-        handleMessage(msg);
-      } catch (e) {}
+      dispatchMessage(body);
     } else {
       const newlineIndex = inputBuffer.indexOf("\n");
       if (newlineIndex === -1) break;
       const line = inputBuffer.slice(0, newlineIndex).trim();
       inputBuffer = inputBuffer.slice(newlineIndex + 1);
-      if (line) {
-        try {
-          const msg = JSON.parse(line);
-          handleMessage(msg);
-        } catch (e) {}
-      }
+      if (line) dispatchMessage(line);
     }
   }
 });
