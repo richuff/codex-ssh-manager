@@ -9,11 +9,11 @@
 | `ssh_open_dashboard` | `mode?`（`inline` / `fullscreen`） | 在 Codex 中打开交互式看板（MCP App） |
 | `ssh_list_servers` | - | 列出服务器 |
 | `ssh_session_start` | `server`, `name?`, `alias?` | 开启持久化会话，返回短别名（如 `s1`） |
-| `ssh_session_send` | `session`, `command`, `timeout?`, `verbose?` | 会话内执行命令（保留 cwd）；`session` 可用别名 |
+| `ssh_session_send` | `session`, `command`, `timeout?`, `verbose?`, `maxOutputChars?` | 会话内执行命令（保留 cwd）；`session` 可用别名 |
 | `ssh_session_list` | `server?` | 列出活跃会话（含别名） |
 | `ssh_session_close` | `session`（别名 / id / `all`） | 关闭会话 |
-| `ssh_execute` | `server`, `command`, `cwd?`, `timeout?`, `verbose?` | 一次性执行 |
-| `ssh_batch` | `server`, `commands[]`, `cwd?`, `timeout?`, `verbose?` | 批量只读命令，各自返回退出码 |
+| `ssh_execute` | `server`, `command`, `cwd?`, `timeout?`, `verbose?`, `maxOutputChars?` | 一次性执行 |
+| `ssh_batch` | `server`, `commands[]`, `cwd?`, `timeout?`, `verbose?`, `maxOutputChars?` | 批量只读命令，各自返回退出码 |
 | `ssh_connection_status` | `action` | 连接池管理 |
 | `ssh_health_check` | `server`, `detailed?` | 健康检查 |
 | `ssh_history` | `limit?`, `server?`, `search?`, `success?` | 长期命令历史（含 Codex 调用记录） |
@@ -32,6 +32,7 @@
 
 - 失败时自动升级：附带 `ok`、`duration`，文本末尾追加 `[exit N]`
 - `verbose: true` 才补 `duration` / `cwd`（`stderr` 始终在文本里）
+- `maxOutputChars` 控制单次返回的 stdout/stderr 字符上限（默认 6000，clamp 到 500–50000），超长时保留头部与尾部并标注截断量
 
 对于「文本本身就是载荷」的工具（`ssh_list_servers`、`ssh_health_check`、`ssh_open_dashboard` 等），`structuredContent` 直接省略 —— 否则同一份内容要说两遍。
 
