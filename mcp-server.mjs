@@ -54,6 +54,10 @@ function getApiPort() {
 }
 
 const MCP_MAX_OUTPUT_CHARS = Math.max(1000, Number(process.env.CODEX_SSH_MCP_MAX_CHARS) || 6000);
+// stdio 帧解析上限：单帧 Content-Length 与累积输入缓冲的上限，防止畸形或无分隔的
+// 流导致内存无界增长（MCP 消息通常很小，16MB 上限极为宽松）。
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const MAX_INPUT_BUFFER = 16 * 1024 * 1024;
 function clampTimeout(val, def = 30000) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return def;
@@ -903,6 +907,13 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   inputBuffer += chunk;
 
+  // 累积缓冲超限：判定为畸形/无分隔流，报错并重置，避免内存无界增长
+  if (inputBuffer.length > MAX_INPUT_BUFFER) {
+    sendError(null, -32700, "输入缓冲区过大，已重置（可能存在畸形或无分隔的帧）");
+    inputBuffer = "";
+    return;
+  }
+
   // 支持 Content-Length 帧与换行符分隔的 JSON-RPC 消息
   while (true) {
     if (inputBuffer.startsWith("Content-Length:")) {
@@ -915,6 +926,12 @@ process.stdin.on("data", (chunk) => {
         continue;
       }
       const len = parseInt(match[1], 10);
+      if (!Number.isFinite(len) || len <= 0 || len > MAX_FRAME_BYTES) {
+        // 非法或超大的 Content-Length：丢弃该帧头并报错，避免为超大帧无限等待
+        inputBuffer = inputBuffer.slice(headerEnd + 4);
+        sendError(null, -32700, "Invalid Content-Length: " + match[1]);
+        continue;
+      }
       const totalLen = headerEnd + 4 + len;
       if (inputBuffer.length < totalLen) break;
       const body = inputBuffer.slice(headerEnd + 4, totalLen);
