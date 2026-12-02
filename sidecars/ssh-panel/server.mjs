@@ -324,7 +324,16 @@ function appendHistory(entry) {
   }
 }
 function recordHistory(entry) {
-  appendHistory(entry);
+  const at = Number(entry.at) || Date.now();
+  appendHistory({ ...entry, at });
+  // 增量并入内存缓存：appendHistory 已落盘，直接把新记录并入缓存并刷新签名，
+  // 避免下次读取因文件 mtime 变化而全量重读重排所有月份文件（高频命令执行下收益明显）。
+  // 命令按时间递增记录，新记录 at 最大，追加到末尾即保持升序；裁剪（pruneHistory）
+  // 会改变文件 mtime，签名随之失配，下次读取自动从磁盘重建，缓存自愈。
+  if (historyCacheLoaded) {
+    historyCache.entries.push({ ...entry, at });
+    historyCache.sig = historySignature();
+  }
 }
 function migrateLegacyHistory() {
   if (!fs.existsSync(LEGACY_HISTORY_FILE)) return;
@@ -379,6 +388,7 @@ function historyFiles() {
 // 全量历史缓存：以「文件名 + mtime + size」作为签名，任一文件变化即重建，
 // 避免 /api/status 每 10s、/api/history 每次请求都全量重读重排。
 let historyCache = { sig: "", entries: [] };
+let historyCacheLoaded = false; // 缓存是否已构建（供 recordHistory 做增量并入）
 function historySignature() {
   return historyFiles()
     .map((f) => {
@@ -403,6 +413,7 @@ function loadAllHistory() {
   }
   list.sort((a, b) => (a.at || 0) - (b.at || 0));
   historyCache = { sig, entries: list };
+  historyCacheLoaded = true;
   return list;
 }
 function readHistory(opts = {}) {
