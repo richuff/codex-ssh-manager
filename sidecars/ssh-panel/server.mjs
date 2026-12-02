@@ -1948,6 +1948,11 @@ const server = http.createServer((req, res) => {
         const filename = path.posix.basename(rawFilename.replace(/\\/g, "/"));
         const contentBase64 = String(b.contentBase64 ?? b.content ?? "");
         if (!srvName || !filename) return json(res, { ok: false, error: "缺少 server 或 filename 参数" }, 400);
+        // basename("..") 仍为 ".."，join(absDir, "..") 会指向父目录，构成路径逃逸隐患；
+        // 与 /api/files/mkdir 的 safeChildName 防护保持一致，显式拒绝 . 与 ..
+        if (filename === "." || filename === "..") {
+          return json(res, { ok: false, error: "文件名无效（不能是 . 或 ..）" }, 400);
+        }
         const rawB64 = contentBase64.includes(",") ? contentBase64.split(",").pop() : contentBase64;
         const buf = Buffer.from(rawB64, "base64");
         let ctx;
