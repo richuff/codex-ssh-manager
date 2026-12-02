@@ -229,14 +229,14 @@
   .empty { margin: 16px 8px; color: var(--muted); font-size: 12px; line-height: 1.7; text-align: center; white-space: pre-line; }
 
   /* ---------- workspace ---------- */
-  .workspace { display: flex; flex-direction: column; width: 100%; max-width: 100%; min-width: 0; min-height: 0; padding: 12px 14px 14px; gap: 10px; overflow: hidden; }
+  .workspace { display: flex; flex-direction: column; width: 100%; max-width: 100%; min-width: 0; min-height: 0; padding: 6px 14px 12px; gap: 6px; overflow: hidden; }
   .topbar {
-    display: flex; align-items: center; gap: 8px; min-height: 30px; padding-bottom: 6px;
+    display: flex; align-items: center; gap: 8px; min-height: 18px; padding-bottom: 2px;
     border-bottom: 1px solid var(--border-soft);
   }
   .host { min-width: 0; display: flex; align-items: center; }
   .host-addr {
-    font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: -.01em;
+    font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: -.01em;
     color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .host-addr.empty { color: var(--muted); font-weight: 500; }
@@ -252,6 +252,7 @@
   .health-tag.checking { background: var(--warning-bg); color: var(--warning); }
   .actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: 0 0 auto; }
   .nav-btn { display: none; }
+  .topbar .nav-btn { width: 24px; height: 22px; font-size: 13px; }
 
   /* ---------- terminal ---------- */
   .terminal {
@@ -557,11 +558,14 @@
   }
 
   @media (max-width: 980px) {
-    .workspace-body { flex-direction: column; gap: 6px; }
-    .files-pane { width: 100%; height: var(--files-h, 240px); flex: 0 0 var(--files-h, 240px); }
-    .files-resizer { flex: 0 0 10px; margin: -2px 0; cursor: ns-resize; }
-    .files-resizer::after { width: 42px; height: 4px; }
-    .files-resizer:hover::after, .files-resizer.dragging::after { transform: scaleX(1.15); }
+    /* 窄屏（含 Codex 内嵌侧栏）：文件目录改为覆盖在终端右侧的抽屉，避免因高度不足被裁掉 */
+    .workspace-body { flex-direction: row; position: relative; }
+    .files-pane {
+      position: absolute; top: 0; right: 0; bottom: 0; z-index: 15;
+      width: min(320px, 88%); height: auto; flex: none;
+      box-shadow: -14px 0 34px rgba(15, 23, 42, .18);
+    }
+    .files-resizer { display: none !important; }
   }
   @media (max-width: 760px) {
     .app { grid-template-columns: minmax(0, 1fr); }
@@ -1257,7 +1261,7 @@
     }
     const filesBtn = $("#filesToggleBtn");
     const hBtn = $("#healthBtn");
-    if (filesBtn) filesBtn.disabled = !s;
+    if (filesBtn) filesBtn.disabled = false;
     if (hBtn) hBtn.disabled = !s;
     renderConsoleState();
   }
@@ -2153,6 +2157,10 @@
     $("#filesPane").hidden = !visible;
     $("#filesResizer").hidden = !visible;
     $("#filesToggleBtn").classList.toggle("active-toggle", filesOpen);
+    if (filesOpen && !state.activeServer) {
+      toast("请先选择一台服务器，再查看文件目录");
+      return;
+    }
     if (visible) {
       loadRemoteFiles(currentFileDir || state.activeServer.defaultDirectory || "~");
     }
