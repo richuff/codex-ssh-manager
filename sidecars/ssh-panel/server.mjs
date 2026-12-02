@@ -248,7 +248,8 @@ function connectionCredential(server, body = {}) {
 
 /* ---------------- 安全过滤 / 审计 ---------------- */
 const DENY = [
-  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?rm\b(?=.*\s(?:-[a-zA-Z]*[rR][a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*[rR]|--recursive\b.*--force\b|--force\b.*--recursive\b|-r\s+-f|-f\s+-r))(?:\s+--(?!\S))?.*\s+(?:[\/\\]\*?|\*|~|\$HOME)(?:\s|$|[;&|])/i, reason: "rm-root-or-wildcard" },
+  // 目标允许可选引号与尾部 / 和 *，覆盖 "$HOME"、"${HOME}"、"~"、"//"、"$HOME"/* 等绕过形式
+  { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?rm\b(?=.*\s(?:-[a-zA-Z]*[rR][a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*[rR]|--recursive\b.*--force\b|--force\b.*--recursive\b|-r\s+-f|-f\s+-r))(?:\s+--(?!\S))?.*\s+(?:["']?(?:[\\/\\\\]\*?|\*|~|\$HOME|\$\{HOME\})["']?\/?\*?)(?:\s|$|[;&|])/i, reason: "rm-root-or-wildcard" },
   { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?mkfs(?:\.[a-z0-9]+)?\b/i, reason: "mkfs" },
   { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?wipefs\b/i, reason: "wipefs" },
   { re: /(?:^|[;&|\n]\s*)(?:sudo\s+)?parted\b.*\bmklabel\b/i, reason: "parted-mklabel" },
