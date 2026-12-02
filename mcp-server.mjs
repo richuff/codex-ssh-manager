@@ -138,6 +138,7 @@ async function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
   const port = getApiPort();
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null;
+    let timedOut = false;
     const req = http.request({
       hostname: "127.0.0.1",
       port,
@@ -162,10 +163,14 @@ async function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
     });
 
     req.on("error", (err) => {
+      // 连接级错误（后端进程崩溃/未监听）时清空缓存，下次调用自动重新拉起后端；
+      // 超时导致的 abort 不算连接失败，不清空，避免误杀仍在处理的慢命令。
+      if (!timedOut) backendEnsurePromise = null;
       reject(new Error(`无法连接 codex-ssh 后端服务 (127.0.0.1:${port})，请先启动面板: ${err.message}`));
     });
 
     req.on("timeout", () => {
+      timedOut = true;
       req.destroy();
       reject(new Error("请求 codex-ssh 后端服务超时（远端命令可能仍在执行）"));
     });
