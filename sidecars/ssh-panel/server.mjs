@@ -1692,9 +1692,10 @@ const server = http.createServer((req, res) => {
         const tool = String(b.tool || "");
         // 只读判定：
         // - 重定向到文件（>、>>、| tee）视为写操作；但 `2>&1` 这类仅重定向 stderr 的不算。
-        // - 写操作动词（rm/mv/cp/...、sudo、apt、git commit 等）只在作为命令开头时拦截，
-        //   避免把 `grep rm` 这类只读命令误杀。
-        const READONLY_WRITE_RE = /(>>?(?!&)|\|\s*tee\b)|(?:^|[;&|\n]\s*)(?:rm|mv|cp|dd|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|git\s+(?:commit|push|reset|checkout|merge|rebase|clean|stash\s+drop)|apt(?:-get)?|yum|dnf|pip\s+install|npm\s+i(?:nstall)?|kill|pkill|systemctl|service|sudo)\b/i;
+        // - 写操作动词（rm/mv/cp/...、sudo、apt、git commit 等）在命令开头、`;`/`&`/`|`/换行
+        //   之后，以及命令替换 `$(` 与反引号之后都拦截——否则 `$(rm foo)`、`` `touch x` ``
+        //   会绕过只读限制执行写操作。避免把 `grep rm`、`$(date)` 这类只读命令误杀。
+        const READONLY_WRITE_RE = /(>>?(?!&)|\|\s*tee\b)|(?:^|[;&|\n]\s*|\$\(\s*|`\s*)(?:rm|mv|cp|dd|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|git\s+(?:commit|push|reset|checkout|merge|rebase|clean|stash\s+drop)|apt(?:-get)?|yum|dnf|pip\s+install|npm\s+i(?:nstall)?|kill|pkill|systemctl|service|sudo)\b/i;
 
         if (!name) r = { ok: false, error: "缺少 server 参数" };
         else if (!commands.length) r = { ok: false, error: "缺少 commands 参数（数组）" };
