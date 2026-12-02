@@ -6,13 +6,13 @@
 Codex 对话 / MCP App iframe       浏览器看板
    │ MCP stdio JSON-RPC        │ HTTP (CORS, loopback only)
    ▼                           ▼
-mcp-server.mjs ──HTTP──▶ sidecars/ssh-panel/server.mjs (127.0.0.1:18763)
+mcp-server.mjs ──HTTP──▶ sidecars/ssh-panel/server.mjs (127.0.0.1:18762)
                               │ ssh2 长连接 × N
                               ▼
                          远程 SSH 服务器
 ```
 
-- 端口默认 **18762**（18761 被 Antigravity / `agy-ssh` 占用），当前实例是 **18763**，以 `sidecars/ssh-panel/port.json` 为准，MCP 进程自动读取。
+- 端口默认 **18762**（18761 被 Antigravity / `agy-ssh` 占用），实际端口以 `sidecars/ssh-panel/port.json` 为准，MCP 进程自动读取。
 - 数据目录：`~/.codex-ssh-manager/`
   - `servers.json`：服务器配置（含 `group`、`credentialId`）
   - `credentials.json`：加密后的凭据角色

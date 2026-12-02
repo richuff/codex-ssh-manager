@@ -48,7 +48,7 @@ codex mcp list         # 应看到 ssh-manager（由插件提供，cwd 指向插
 执行健康检查：203.0.113.10
 ```
 
-也可以在浏览器直接打开本地看板：`http://127.0.0.1:18763/`（具体端口以 `sidecars/ssh-panel/port.json` 为准）。
+也可以在浏览器直接打开本地看板：`http://127.0.0.1:18762/`（具体端口以 `sidecars/ssh-panel/port.json` 为准）。
 
 ## 文档导航
 

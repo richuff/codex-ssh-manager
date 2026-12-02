@@ -1832,6 +1832,7 @@ const server = http.createServer((req, res) => {
           const n = SESSION_POOL.size;
           SESSION_POOL.clear();
           SESSION_ALIAS.clear();
+          SESSION_ID_ALIAS.clear();
           r = { ok: true, closedCount: n };
         } else {
           const s = findSession(b.session);
@@ -1851,6 +1852,7 @@ const server = http.createServer((req, res) => {
               for (const s of SESSION_POOL.values()) s.close();
               SESSION_POOL.clear();
               SESSION_ALIAS.clear();
+              SESSION_ID_ALIAS.clear();
               r = { ok: true, disconnected: n };
             }
             break;
@@ -1858,6 +1860,7 @@ const server = http.createServer((req, res) => {
             for (const s of SESSION_POOL.values()) s.close();
             SESSION_POOL.clear();
             SESSION_ALIAS.clear();
+            SESSION_ID_ALIAS.clear();
             r = { ok: true, cleaned: true }; break;
           default: r = { ok: false, error: "未知 action: " + b.action };
         }

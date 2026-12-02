@@ -46,7 +46,8 @@ lives only in `content` (raw stdout, no JSON quoting or `\n` escaping), while
 On success `ssh_execute` / `ssh_session_send` return just stdout plus
 `{"exitCode": 0}`. Failures automatically add `ok`, `duration` and an
 `[exit N]` trailer in the text. Pass `verbose: true` when debugging to also get
-`cwd` and `duration`.
+`cwd` and `duration`. For very large outputs, pass `maxOutputChars` (default 6000,
+clamped 500–50000) to cap the returned stdout/stderr.
 
 ### Batch read-only commands
 
