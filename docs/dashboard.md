@@ -10,7 +10,7 @@
 - **浏览器直连**：同一后端可直接通过浏览器访问（此时 `window.parent === window`，桥接逻辑自动跳过）：
 
 ```text
-[http://127.0.0.1:18763/](http://127.0.0.1:18763/)      # 端口以 sidecars/ssh-panel/port.json 为准
+[http://127.0.0.1:18762/](http://127.0.0.1:18762/)      # 端口以 sidecars/ssh-panel/port.json 为准
 ```
 
 ## 看板功能
