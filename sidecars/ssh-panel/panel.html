@@ -2300,7 +2300,7 @@
     const baseDir = $("#filePathInput").value || currentFileDir || "~";
     openDialog("新建远程文件夹", [
       field("文件夹名称", "folderName", { required: true, placeholder: "例如 logs 或 deploy", hint: "将在 " + baseDir + " 下创建" }),
-    ], "创建", async (data) => {
+    ], async (data) => {
       const name = (data.folderName || "").trim();
       if (!name) throw new Error("请输入文件夹名称");
       await api("/api/files/mkdir", {
@@ -2309,7 +2309,7 @@
       });
       toast("已创建文件夹 " + name, "ok");
       loadRemoteFiles(baseDir);
-    });
+    }, "创建");
   }
 
   function confirmDeleteRemoteItem(remotePath, name) {
