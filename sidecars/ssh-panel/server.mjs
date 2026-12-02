@@ -48,6 +48,8 @@ const DATA_DIR = process.env.CODEX_SSH_DATA_DIR
 const SERVERS_FILE = path.join(DATA_DIR, "servers.json");
 const CREDS_FILE = path.join(DATA_DIR, "credentials.json");
 const AUDIT_LOG = path.join(DATA_DIR, "audit.log");
+// 审计日志限容：仅保留最近的 MAX_AUDIT_BYTES，避免长期运行下无界增长（本地工具，上限宽松）
+const MAX_AUDIT_BYTES = 5 * 1024 * 1024;
 // 历史按自然月追加写入，按 MAX_HISTORY_* 限容保留；旧的 history.json 会在启动时自动迁移一次。
 const LEGACY_HISTORY_FILE = path.join(DATA_DIR, "history.json");
 const KNOWN_HOSTS_FILE = path.join(DATA_DIR, "known_hosts.json");
@@ -282,6 +284,31 @@ function shQuote(str) {
 function audit(entry) {
   try { fs.appendFileSync(AUDIT_LOG, JSON.stringify({ at: Date.now(), ...entry }) + "\n"); } catch {}
 }
+// 审计日志裁剪：超过 MAX_AUDIT_BYTES 时丢弃最旧的行，只保留最近的尾部。
+// 按行裁剪避免截断半行 JSON；启动与定时任务中调用，低频开销。
+function pruneAuditLog() {
+  try {
+    const st = fs.statSync(AUDIT_LOG);
+    if (st.size <= MAX_AUDIT_BYTES) return;
+    const text = fs.readFileSync(AUDIT_LOG, "utf8");
+    const lines = text.split(/\r?\n/);
+    // 从尾部累加，保留不超过上限的最近记录
+    let kept = 0;
+    let keptBytes = 0;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const lb = lines[i].length + 1;
+      if (keptBytes + lb > MAX_AUDIT_BYTES) break;
+      keptBytes += lb;
+      kept++;
+    }
+    if (kept >= lines.length) return;
+    const tmp = AUDIT_LOG + ".trim." + randomUUID();
+    fs.writeFileSync(tmp, lines.slice(lines.length - kept).join("\n") + "\n", "utf8");
+    fs.renameSync(tmp, AUDIT_LOG);
+  } catch (e) {
+    console.error("[codex-ssh] 裁剪审计日志失败:", e.message);
+  }
+}
 /* ---------------- 长期命令历史（按月 JSONL，按 MAX_HISTORY_* 限容） ---------------- */
 function historyFileFor(at = Date.now()) {
   const d = new Date(at);
@@ -399,8 +426,9 @@ function countHistory() {
 }
 migrateLegacyHistory();
 pruneHistory();
-// 定时裁剪历史，避免长时间运行下历史文件无界增长（每小时一次，低频开销）
-setInterval(pruneHistory, 60 * 60 * 1000);
+pruneAuditLog();
+// 定时裁剪历史与审计日志，避免长时间运行下无界增长（每小时一次，低频开销）
+setInterval(() => { pruneHistory(); pruneAuditLog(); }, 60 * 60 * 1000);
 
 /* ---------------- 页面回显队列（Codex 调用记录，保留最近 100 条） ---------------- */
 // MCP 工具执行的命令与结果会写进这个环形队列，看板轮询后渲染成终端记录，
