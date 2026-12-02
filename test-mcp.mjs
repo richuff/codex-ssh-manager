@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 简易 MCP 客户端：启动 mcp-server.mjs 子进程，发送 JSON-RPC 消息并打印响应
+// 简易 MCP 客户端：启动 mcp-server.mjs 子进程，发送 JSON-RPC 消息并校验响应
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,16 +9,21 @@ const proc = spawn("node", [path.join(__dirname, "mcp-server.mjs")], {
   stdio: ["pipe", "pipe", "pipe"],
 });
 
-let out = "";
+const responses = {};
+let buffer = "";
 proc.stdout.on("data", (d) => {
-  out += d.toString("utf8");
+  buffer += d.toString("utf8");
   let idx;
-  while ((idx = out.indexOf("\n")) >= 0) {
-    const line = out.slice(0, idx).trim();
-    out = out.slice(idx + 1);
-    if (line) {
-      try { console.log("RESPONSE:", JSON.stringify(JSON.parse(line), null, 2)); }
-      catch { console.log("RAW:", line); }
+  while ((idx = buffer.indexOf("\n")) >= 0) {
+    const line = buffer.slice(0, idx).trim();
+    buffer = buffer.slice(idx + 1);
+    if (!line) continue;
+    try {
+      const msg = JSON.parse(line);
+      if (msg.id !== undefined) responses[msg.id] = msg;
+      console.log("RESPONSE:", JSON.stringify(msg, null, 2));
+    } catch {
+      console.log("RAW:", line);
     }
   }
 });
@@ -44,7 +49,28 @@ setTimeout(() => {
 }, 900);
 
 setTimeout(() => {
+  console.log("\n=== ASSERTIONS ===");
+  let ok = 0, fail = 0;
+
+  const r1 = responses[1];
+  if (r1?.result?.serverInfo?.name === "ssh-manager") { console.log("initialize: OK"); ok++; }
+  else { console.log("initialize: FAIL", JSON.stringify(r1)); fail++; }
+
+  const r2 = responses[2];
+  const tools = r2?.result?.tools || [];
+  if (tools.length >= 13) { console.log("tools/list: OK (" + tools.length + " tools)"); ok++; }
+  else { console.log("tools/list: FAIL (" + tools.length + " tools)"); fail++; }
+
+  const r3 = responses[3];
+  let listOk = false;
+  if (r3 && !r3.error) {
+    try { listOk = Array.isArray(JSON.parse(r3.result?.content?.[0]?.text || "null")); } catch {}
+  }
+  if (listOk) { console.log("tools/call ssh_list_servers: OK"); ok++; }
+  else { console.log("tools/call ssh_list_servers: FAIL", JSON.stringify(r3)); fail++; }
+
+  console.log(`\nSummary: ${ok} passed, ${fail} failed`);
   console.log("--- done ---");
   proc.kill();
-  process.exit(0);
+  process.exit(fail > 0 ? 1 : 0);
 }, 2500);

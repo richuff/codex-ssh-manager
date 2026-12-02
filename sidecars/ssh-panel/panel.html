@@ -1579,6 +1579,24 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
+  // 构造 openDialog 字段对象：field(label, name, opts)
+  function field(label, name, opts = {}) {
+    return { label, name, ...opts };
+  }
+
+  // 确认弹窗：确认后执行 onConfirm（不返回布尔值，回调内自行处理结果）
+  function confirmSheet(title, msgHtml, okLabel, onConfirm) {
+    openSheet({
+      title,
+      html: msgHtml,
+      actions: [
+        { label: "取消", close: true },
+        { label: okLabel || "确定", cls: "btn danger-solid", autofocus: true,
+          onClick: () => { if (onConfirm) onConfirm(); }, close: true },
+      ],
+    });
+  }
+
   /* ---------------- form dialog ---------------- */
   let dialogSubmit = null;
 
@@ -2609,15 +2627,28 @@
   /* ---------------- Codex 调用回显 ---------------- */
   // 轮询后端 /api/console，把 GPT 在对话里执行过的命令与结果追加到终端。
   let consoleSeq = 0;
+  // 已渲染记录的去重集合（后端重启后 seq 归零，靠 at+seq+command+session 去重，避免重复或遗漏）
+  const shownConsole = new Set();
 
   async function loadConsole() {
     try {
-      const q = consoleSeq > 0 ? "?since=" + consoleSeq : "";
-      const r = await api("/api/console" + q);
+      let q = consoleSeq > 0 ? "?since=" + consoleSeq : "";
+      let r = await api("/api/console" + q);
+      // 后端重启：last 小于本地已见的最大 seq，说明计数归零，重置后重拉全量
+      if (typeof r.last === "number" && r.last < consoleSeq) {
+        shownConsole.clear();
+        consoleSeq = 0;
+        q = "";
+        r = await api("/api/console" + q);
+      }
       const list = Array.isArray(r.entries) ? r.entries : [];
       for (const e of list) {
         // 只回显 Codex / MCP 触发、且本页不是发起方的记录，并严格按会话隔离
         if (!e.source || e.source === "panel") continue;
+        const key = (e.at || 0) + ":" + (e.seq || 0) + ":" + (e.command || "") + ":" + (e.session || "");
+        if (shownConsole.has(key)) continue;
+        shownConsole.add(key);
+        if (shownConsole.size > 1000) shownConsole.clear();
         const targetKey = e.session || (e.server ? "srv:" + e.server : "__global__");
         logEntry(e, targetKey);
         consoleSeq = Math.max(consoleSeq, e.seq || 0);

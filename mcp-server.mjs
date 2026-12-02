@@ -119,7 +119,12 @@ function ensureBackend() {
       if (ok) return;
     }
     throw new Error(`SSH 后端服务未能在 ${port} 端口就绪（请检查 ${SERVER_SCRIPT}）`);
-  })();
+  })().catch((err) => {
+    // 启动失败时清空缓存，避免后续所有工具调用永久复用同一个 rejected promise；
+    // 下次调用会重新尝试拉起后端。
+    backendEnsurePromise = null;
+    throw err;
+  });
   return backendEnsurePromise;
 }
 
@@ -167,10 +172,24 @@ async function apiRequest(method, pathname, body = null, timeoutMs = 305000) {
 }
 
 // 读取工具模式 (带内存缓存，避免高频请求重复扫描磁盘与 JSON 解析)
+// 缓存以 schema 目录内文件的「名称 + mtime」为签名，文件变化时自动重建。
 let cachedTools = null;
+let cachedToolsSig = "";
+function schemaDirSignature(dir) {
+  try {
+    return fs.readdirSync(dir)
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => {
+        try { return f + ":" + fs.statSync(path.join(dir, f)).mtimeMs; } catch { return f; }
+      })
+      .sort()
+      .join("|");
+  } catch { return ""; }
+}
 function getToolDefinitions() {
-  if (cachedTools && cachedTools.length > 0) return cachedTools;
   const schemaDir = path.join(os.homedir(), ".codex", "mcp", "ssh-manager");
+  const sig = schemaDirSignature(schemaDir);
+  if (cachedTools && cachedTools.length > 0 && cachedToolsSig === sig) return cachedTools;
   const tools = [];
 
   if (fs.existsSync(schemaDir)) {
@@ -389,7 +408,10 @@ function getToolDefinitions() {
     }
   }
 
-  if (tools.length > 0) cachedTools = tools;
+  if (tools.length > 0) {
+    cachedTools = tools;
+    cachedToolsSig = sig;
+  }
   return tools;
 }
 
