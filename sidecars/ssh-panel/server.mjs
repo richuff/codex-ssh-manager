@@ -2138,8 +2138,16 @@ const server = http.createServer((req, res) => {
 });
 
 /* ---------------- 启动 ---------------- */
+// 端口必须是 1-65535 的整数：port.json 内容不可信，非整数会生成非法监听地址，
+// 并被写回文件后被 MCP 侧读取，破坏看板地址与注入脚本。
 let port = Number(process.env.CODEX_SSH_PORT);
-if (!port) { try { port = JSON.parse(fs.readFileSync(PORT_FILE, "utf8")).port; } catch {} }
+if (!Number.isInteger(port) || port <= 0 || port > 65535) port = 0;
+if (!port) {
+  try {
+    const p = Number(JSON.parse(fs.readFileSync(PORT_FILE, "utf8")).port);
+    if (Number.isInteger(p) && p > 0 && p <= 65535) port = p;
+  } catch {}
+}
 if (!port) port = 18762;
 fs.writeFileSync(PORT_FILE, JSON.stringify({ port }), "utf8");
 

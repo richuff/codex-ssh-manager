@@ -35,6 +35,11 @@ const APP_ENABLED = !/^(1|true|yes)$/i.test(String(process.env.CODEX_SSH_NO_APP 
 // 获取本地 API 服务端口（带 mtime 缓存，避免高频调用重复读盘）
 let cachedApiPort = null;
 let cachedPortMtime = -1;
+// 端口必须是 1-65535 的整数：port.json 内容不可信，非整数会让 dashboardUrl /
+// 看板注入脚本生成非法地址，甚至经 JSON.stringify（不转义 <）闭合 <script> 造成注入。
+function validPort(p) {
+  return Number.isInteger(p) && p > 0 && p <= 65535;
+}
 function getApiPort() {
   for (const portFile of [PORT_FILE, path.join(__dirname, "port.json")]) {
     try {
@@ -43,14 +48,18 @@ function getApiPort() {
         if (cachedApiPort !== null && mtime === cachedPortMtime) return cachedApiPort;
         const data = JSON.parse(fs.readFileSync(portFile, "utf8"));
         if (data.port) {
-          cachedApiPort = data.port;
-          cachedPortMtime = mtime;
-          return cachedApiPort;
+          const p = Number(data.port);
+          if (validPort(p)) {
+            cachedApiPort = p;
+            cachedPortMtime = mtime;
+            return cachedApiPort;
+          }
         }
       }
     } catch (e) {}
   }
-  return Number(process.env.CODEX_SSH_PORT) || 18762;
+  const envPort = Number(process.env.CODEX_SSH_PORT);
+  return validPort(envPort) ? envPort : 18762;
 }
 
 const MCP_MAX_OUTPUT_CHARS = Math.max(1000, Number(process.env.CODEX_SSH_MCP_MAX_CHARS) || 6000);
@@ -436,7 +445,8 @@ function dashboardUrl() {
 function getDashboardHtml() {
   const html = fs.readFileSync(PANEL_FILE, "utf8");
   const base = `http://127.0.0.1:${getApiPort()}`;
-  const inject = `<script>window.__SSH_API_BASE__=${JSON.stringify(base)};</script>`;
+  // JSON.stringify 不转义 <，这里额外把 < 转成 <，防止地址内容破坏 <script> 边界
+  const inject = `<script>window.__SSH_API_BASE__=${JSON.stringify(base).replace(/</g, "\\u003c")};</script>`;
   return html.includes("</head>") ? html.replace("</head>", inject + "\n</head>") : inject + html;
 }
 
