@@ -68,14 +68,10 @@ const KEY = createHash("sha256")
 
 function encrypt(text) {
   if (!text) return "";
-  try {
-    const iv = randomBytes(12);
-    const c = createCipheriv("aes-256-gcm", KEY, iv);
-    const enc = Buffer.concat([c.update(text, "utf8"), c.final()]);
-    return "aes:" + Buffer.concat([iv, c.getAuthTag(), enc]).toString("base64");
-  } catch {
-    return "b64:" + Buffer.from(text, "utf8").toString("base64");
-  }
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", KEY, iv);
+  const enc = Buffer.concat([c.update(text, "utf8"), c.final()]);
+  return "aes:" + Buffer.concat([iv, c.getAuthTag(), enc]).toString("base64");
 }
 
 function decrypt(stored) {
@@ -94,7 +90,9 @@ function decrypt(stored) {
       return "";
     }
   }
-  if (kind === "b64" || kind === "plain") return Buffer.from(val, "base64").toString("utf8");
+  // 兼容旧数据：b64 为历史回退的 base64；plain 为明文（原样返回，不做 base64 解码）
+  if (kind === "b64") return Buffer.from(val, "base64").toString("utf8");
+  if (kind === "plain") return val;
   return stored;
 }
 
@@ -308,39 +306,54 @@ function historyFiles() {
     return [];
   }
 }
-function readHistory(opts = {}) {
-  const { server, search, success, source, since, limit = 500, offset = 0 } = opts;
-  const q = String(search || "").toLowerCase();
-  const srv = String(server || "").toLowerCase();
-  const wantSuccess = success === true || success === "true" || success === "1";
+// 全量历史缓存：以「文件名 + mtime + size」作为签名，任一文件变化即重建，
+// 避免 /api/status 每 10s、/api/history 每次请求都全量重读重排。
+let historyCache = { sig: "", entries: [] };
+function historySignature() {
+  return historyFiles()
+    .map((f) => {
+      try {
+        const st = fs.statSync(path.join(DATA_DIR, f));
+        return f + ":" + st.mtimeMs + ":" + st.size;
+      } catch { return f + ":0:0"; }
+    })
+    .join("|");
+}
+function loadAllHistory() {
+  const sig = historySignature();
+  if (historyCache.sig === sig) return historyCache.entries;
   const list = [];
   for (const file of historyFiles()) {
     let text = "";
     try { text = fs.readFileSync(path.join(DATA_DIR, file), "utf8"); } catch { continue; }
     for (const line of text.split(/\r?\n/)) {
       if (!line.trim()) continue;
-      try {
-        const h = JSON.parse(line);
-        if (srv && !String(h.server || "").toLowerCase().includes(srv)) continue;
-        if (q && !String(h.command || "").toLowerCase().includes(q)) continue;
-        if (success !== undefined && success !== null && success !== "" && !!h.ok !== wantSuccess) continue;
-        if (source && String(h.source || "") !== source) continue;
-        if (since && Number(h.at) < Number(since)) continue;
-        list.push(h);
-      } catch { /* 跳过损坏行 */ }
+      try { list.push(JSON.parse(line)); } catch { /* 跳过损坏行 */ }
     }
   }
   list.sort((a, b) => (a.at || 0) - (b.at || 0));
+  historyCache = { sig, entries: list };
+  return list;
+}
+function readHistory(opts = {}) {
+  const { server, search, success, source, since, limit = 500, offset = 0 } = opts;
+  const q = String(search || "").toLowerCase();
+  const srv = String(server || "").toLowerCase();
+  const wantSuccess = success === true || success === "true" || success === "1";
+  const list = loadAllHistory().filter((h) => {
+    if (srv && !String(h.server || "").toLowerCase().includes(srv)) return false;
+    if (q && !String(h.command || "").toLowerCase().includes(q)) return false;
+    if (success !== undefined && success !== null && success !== "" && !!h.ok !== wantSuccess) return false;
+    if (source && String(h.source || "") !== source) return false;
+    if (since && Number(h.at) < Number(since)) return false;
+    return true;
+  });
   const n = Math.max(1, Number(limit) || 500);
   const end = Math.max(0, list.length - Math.max(0, Number(offset) || 0));
   return list.slice(Math.max(0, end - n), end);
 }
 function countHistory() {
-  let n = 0;
-  for (const file of historyFiles()) {
-    try { n += fs.readFileSync(path.join(DATA_DIR, file), "utf8").split("\n").filter(Boolean).length; } catch {}
-  }
-  return n;
+  return loadAllHistory().length;
 }
 migrateLegacyHistory();
 
@@ -657,6 +670,7 @@ class PersistentSession {
             this.keepalive = setInterval(() => {
               try { client.sendKeepalive(); } catch {}
             }, 15000);
+            setImmediate(() => this._drain());
             resolve(this);
           };
           const initTimer = setTimeout(() => finishInit(null), 5000);
@@ -765,10 +779,6 @@ class PersistentSession {
     }
   }
 
-  async _probeCwd() {
-    return this.run("pwd", 5000);
-  }
-
   async ensureReady() {
     if (this.closed || this.state === "closed") throw new Error("会话已关闭");
     if (this.state === "connected" && this.stream) return;
@@ -818,7 +828,14 @@ class PersistentSession {
         try { if (this.client) this.client.end(); } catch {}
         this.stream = null;
         this.client = null;
-        if (!this.closed) this.state = "disconnected";
+        if (!this.closed) {
+          this.state = "disconnected";
+          // 超时会主动拆掉连接，_onStreamClose 因 stream 已置空而被跳过，这里显式安排重连
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = setTimeout(async () => {
+            try { await this.connect(); } catch (e) { console.error("[codex-ssh] 重连失败:", e.message); }
+          }, 2000);
+        }
         task.resolve({
           ok: false, code: -1, stdout: timedOutOut,
           stderr: `命令超时（${Math.round((task.timeout || 30000) / 1000)}s），已重置会话流`, cwd: this.cwd, ms,
@@ -977,6 +994,74 @@ async function execOnce(serverObj, command, timeout = 30000, body = {}, credOver
     timer = setTimeout(() => finish({ ok: false, code: -1, stdout: "", stderr: `连接超时 ${Math.round(timeout / 1000)}s` }), timeout);
     try { client.connect(auth); } catch (e) { finish({ ok: false, code: -1, stdout: "", stderr: friendlySshError(e) }); }
   });
+}
+
+// 在一条已建立的 SSH 连接上执行单条命令（复用于批量，避免每条命令新建连接）。
+function execOnClient(client, command, timeout) {
+  return new Promise((resolve) => {
+    let done = false;
+    let stream = null;
+    const started = Date.now();
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ ...r, ms: Date.now() - started });
+    };
+    const timer = setTimeout(() => {
+      try { if (stream) stream.close(); } catch {}
+      finish({ ok: false, code: -1, stdout: "", stderr: `命令超时（${Math.round(timeout / 1000)}s）` });
+    }, clampTimeout(timeout));
+    try {
+      client.exec(command, (err, s) => {
+        if (err) return finish({ ok: false, code: -1, stdout: "", stderr: friendlySshError(err) });
+        stream = s;
+        let out = "", errBuf = "";
+        stream.on("data", (d) => { out = appendBounded(out, d.toString("utf8")); });
+        stream.stderr.on("data", (d) => { errBuf = appendBounded(errBuf, d.toString("utf8")); });
+        stream.on("close", (code) => finish({
+          ok: code === 0, code: code ?? -1,
+          stdout: cleanTerminalText(out), stderr: cleanTerminalText(errBuf),
+        }));
+      });
+    } catch (e) {
+      finish({ ok: false, code: -1, stdout: "", stderr: friendlySshError(e) });
+    }
+  });
+}
+
+// 批量执行：整批共用一条 SSH 连接，逐条 exec 并各自返回退出码，保持命令顺序。
+// 连接建立失败会抛错；连接中途断开则剩余命令标记为失败。
+async function runBatchOnConnection(auth, wrappedCommands, perTimeout) {
+  const results = [];
+  const client = new Client();
+  let connGone = false;
+  if (auth.password) {
+    client.on("keyboard-interactive", (n, i, l, prompts, cb) => cb((prompts || []).map(() => auth.password)));
+  }
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, arg) => { if (settled) return; settled = true; clearTimeout(timer); fn(arg); };
+    const timer = setTimeout(() => finish(reject, new Error("SSH 连接超时 (15s)")), 15000);
+    client.on("ready", () => finish(resolve));
+    client.on("error", (e) => finish(reject, new Error(friendlySshError(e))));
+    try { client.connect(auth); } catch (e) { finish(reject, new Error(friendlySshError(e))); }
+  });
+  client.on("close", () => { connGone = true; });
+  client.on("error", () => { connGone = true; });
+  try {
+    for (let i = 0; i < wrappedCommands.length; i++) {
+      if (connGone) {
+        results.push({ index: i, command: wrappedCommands[i], ok: false, code: -1, stdout: "", stderr: "SSH 连接已断开", ms: 0 });
+        continue;
+      }
+      const one = await execOnClient(client, wrappedCommands[i], perTimeout);
+      results.push({ index: i, command: wrappedCommands[i], ...one });
+    }
+  } finally {
+    try { client.end(); } catch {}
+  }
+  return results;
 }
 
 function modeToPerms(mode, isDir, isSym) {
@@ -1203,7 +1288,7 @@ async function listRemoteFiles(serverName, targetPath, rawBody = {}) {
       : (rawTarget.startsWith("~/") ? `cd ~/${shQuote(rawTarget.slice(2))}`
         : `cd ${shQuote(rawTarget.startsWith("/") ? rawTarget : "./" + rawTarget)}`);
     const cmd = `(${cdExpr} && pwd && (ls -la --time-style=+%Y-%m-%d_%H:%M 2>/dev/null || ls -la))`;
-    const r = await runOneShot(srv, cmd, cred, 15000);
+    const r = await execOnce(srv, cmd, 15000, {}, cred);
     if (!r.ok) throw new Error(r.stderr || sftpErr.message || "读取目录失败");
     const lines = r.stdout.split(/\r?\n/).filter(Boolean);
     const resolvedPath = lines.shift() || rawTarget;
@@ -1482,58 +1567,75 @@ const server = http.createServer((req, res) => {
         const commands = Array.isArray(b.commands) ? b.commands : [];
         const source = String(b.source || "panel");
         const tool = String(b.tool || "");
-        const READONLY_WRITE_RE = /(?:^|[^\\])(>>?|\|\s*tee\b)|\b(rm|mv|cp|dd|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|git\s+(commit|push|reset|checkout|merge|rebase|clean|stash\s+drop)|sudo|apt|apt-get|yum|dnf|pip\s+install|npm\s+i(nstall)?|kill|pkill|systemctl|service)\b/i;
+        // 只读判定：
+        // - 重定向到文件（>、>>、| tee）视为写操作；但 `2>&1` 这类仅重定向 stderr 的不算。
+        // - 写操作动词（rm/mv/cp/...、sudo、apt、git commit 等）只在作为命令开头时拦截，
+        //   避免把 `grep rm` 这类只读命令误杀。
+        const READONLY_WRITE_RE = /(>>?(?!&)|\|\s*tee\b)|(?:^|[;&|\n]\s*)(?:rm|mv|cp|dd|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|git\s+(?:commit|push|reset|checkout|merge|rebase|clean|stash\s+drop)|apt(?:-get)?|yum|dnf|pip\s+install|npm\s+i(?:nstall)?|kill|pkill|systemctl|service|sudo)\b/i;
 
         if (!name) r = { ok: false, error: "缺少 server 参数" };
         else if (!commands.length) r = { ok: false, error: "缺少 commands 参数（数组）" };
         else if (commands.length > 50) r = { ok: false, error: "一次最多 50 条命令" };
         else {
-          const blocked = commands
-            .map((c, i) => ({ i, c: String(c) }))
-            .filter(({ c }) => READONLY_WRITE_RE.test(c) || checkCommand(c));
-          if (blocked.length) {
-            r = {
-              ok: false,
-              error: "批量模式只允许只读命令，以下命令被拦截：" + blocked.map((x) => `#${x.i + 1} ${x.c}`).join("; "),
-              blocked: blocked.map((x) => ({ index: x.i, command: x.c })),
-            };
-          } else {
-            const results = [];
-            let failed = 0;
-            try {
-              for (let i = 0; i < commands.length; i++) {
-                const cmd = String(commands[i]);
-                const one = await execOnce(name, cmd, clampTimeout(b.timeout), b);
-                const at = Date.now();
-                if (!one.ok) failed++;
-                results.push({
-                  index: i,
-                  command: cmd,
-                  ok: one.ok,
-                  code: one.code,
-                  stdout: one.stdout || "",
-                  stderr: one.stderr || "",
-                  ms: one.ms || 0,
-                });
-                recordHistory({
-                  server: name, command: cmd, cwd: b.cwd || "", ok: one.ok, code: one.code,
-                  duration: one.ms || 0, source, tool, batch: true,
-                  ...(one.ok ? {} : { error: String(one.stderr || "").slice(0, 1000) }),
-                });
-                audit({ type: "batch", server: name, command: cmd, ok: one.ok, code: one.code, ms: one.ms || 0, source, tool });
-                if (source !== "panel") {
-                  pushConsole({
-                    source, tool, kind: "batch", server: name,
-                    command: cmd, cwd: b.cwd || "",
-                    stdout: one.stdout || "", stderr: one.stderr || "",
-                    ok: one.ok, code: one.code, ms: one.ms || 0,
-                    batchIndex: i + 1, batchSize: commands.length,
-                  });
+          const srv = ensureServers().find((s) => s.name === name);
+          if (!srv) r = { ok: false, error: "服务器未配置: " + name };
+          else {
+            const rawCommands = commands.map((c) => String(c));
+            const blocked = rawCommands
+              .map((c, i) => ({ i, c }))
+              .filter(({ c }) => READONLY_WRITE_RE.test(c) || checkCommand(c));
+            if (blocked.length) {
+              r = {
+                ok: false,
+                error: "批量模式只允许只读命令，以下命令被拦截：" + blocked.map((x) => `#${x.i + 1} ${x.c}`).join("; "),
+                blocked: blocked.map((x) => ({ index: x.i, command: x.c })),
+              };
+            } else {
+              const results = [];
+              let failed = 0;
+              // 解析一次凭据，整批复用同一条 SSH 连接
+              const { credential: cred, error: credErr } = connectionCredential(srv, b);
+              if (credErr) r = { ok: false, error: credErr };
+              else {
+                try {
+                  const auth = resolveAuth(srv, cred);
+                  const cwd = String(b.cwd || "").trim();
+                  const wrapped = rawCommands.map((cmd) => cwd ? `cd ${shQuote(cwd)} && ${cmd}` : cmd);
+                  const batchResults = await runBatchOnConnection(auth, wrapped, clampTimeout(b.timeout));
+                  for (let i = 0; i < batchResults.length; i++) {
+                    const one = batchResults[i];
+                    const cmd = rawCommands[i];
+                    if (!one.ok) failed++;
+                    results.push({
+                      index: i,
+                      command: cmd,
+                      ok: one.ok,
+                      code: one.code,
+                      stdout: one.stdout || "",
+                      stderr: one.stderr || "",
+                      ms: one.ms || 0,
+                    });
+                    recordHistory({
+                      server: name, command: cmd, cwd, ok: one.ok, code: one.code,
+                      duration: one.ms || 0, source, tool, batch: true,
+                      ...(one.ok ? {} : { error: String(one.stderr || "").slice(0, 1000) }),
+                    });
+                    audit({ type: "batch", server: name, command: cmd, ok: one.ok, code: one.code, ms: one.ms || 0, source, tool });
+                    if (source !== "panel") {
+                      pushConsole({
+                        source, tool, kind: "batch", server: name,
+                        command: cmd, cwd,
+                        stdout: one.stdout || "", stderr: one.stderr || "",
+                        ok: one.ok, code: one.code, ms: one.ms || 0,
+                        batchIndex: i + 1, batchSize: rawCommands.length,
+                      });
+                    }
+                  }
+                  r = { ok: true, total: results.length, failed, results };
+                } catch (e) {
+                  r = { ok: false, error: e.message, results };
                 }
               }
-              r = { ok: true, total: results.length, failed, results };
-            } catch (e) {
-              r = { ok: false, error: e.message, results };
             }
           }
         }

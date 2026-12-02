@@ -1,10 +1,13 @@
-// 模拟 Codex 的 MCP 客户端：按 config.toml 的方式启动 ssh-manager 并测试完整握手
+// 模拟 Codex 的 MCP 客户端：按 .mcp.json 的方式启动 ssh-manager 并测试完整握手
 const { spawn } = require("node:child_process");
+const path = require("node:path");
 
-const proc = spawn("node", ["C:\\Users\\pifeiy\\.codex\\plugins\\ssh-manager\\mcp-server.mjs"], {
+const serverScript = path.join(__dirname, "mcp-server.mjs");
+
+const proc = spawn("node", [serverScript], {
   stdio: ["pipe", "pipe", "pipe"],
-  // Codex 会以特定 cwd 启动；模拟常见场景
-  cwd: process.env.USERPROFILE,
+  // Codex 会以特定 cwd 启动；用插件根目录模拟
+  cwd: __dirname,
 });
 
 let stdout = "";
@@ -23,6 +26,14 @@ proc.on("exit", (code) => {
 
 function send(obj) {
   proc.stdin.write(JSON.stringify(obj) + "\n");
+}
+
+const responses = {};
+function handleLine(line) {
+  try {
+    const msg = JSON.parse(line);
+    if (msg.id !== undefined) responses[msg.id] = msg;
+  } catch {}
 }
 
 // MCP 标准握手流程
@@ -48,28 +59,37 @@ setTimeout(() => {
 
 setTimeout(() => {
   console.log("\n=== RESULTS ===");
-  // 解析所有响应
-  const lines = stdout.trim().split("\n").filter(Boolean);
   let ok = 0, fail = 0;
-  for (const line of lines) {
-    try {
-      const msg = JSON.parse(line);
-      if (msg.id === 1) { console.log("initialize: " + (msg.result ? "OK" : "FAIL")); msg.result ? ok++ : fail++; }
-      if (msg.id === 2) {
-        const count = msg.result?.tools?.length || 0;
-        console.log("tools/list: " + (count > 0 ? `OK (${count} tools)` : "FAIL"));
-        count > 0 ? ok++ : fail++;
-      }
-      if (msg.id === 3) {
-        const text = msg.result?.content?.[0]?.text || "";
-        const hasServers = text.includes("172.29.27.21") || text.includes("servers");
-        console.log("tools/call: " + (hasServers ? "OK" : "FAIL"));
-        hasServers ? ok++ : fail++;
-      }
-    } catch {}
-  }
+  const r1 = responses[1];
+  if (r1 && r1.result) { console.log("initialize: OK"); ok++; }
+  else { console.log("initialize: FAIL"); fail++; }
+
+  const r2 = responses[2];
+  const toolCount = r2?.result?.tools?.length || 0;
+  if (toolCount > 0) { console.log("tools/list: OK (" + toolCount + " tools)"); ok++; }
+  else { console.log("tools/list: FAIL"); fail++; }
+
+  const r3 = responses[3];
+  const text = r3?.result?.content?.[0]?.text || "";
+  let hasPayload = false;
+  try { hasPayload = Array.isArray(JSON.parse(text)); } catch {}
+  if (r3 && !r3.error && hasPayload) { console.log("tools/call ssh_list_servers: OK"); ok++; }
+  else { console.log("tools/call ssh_list_servers: FAIL", text); fail++; }
+
   console.log(`\nSummary: ${ok} passed, ${fail} failed`);
   if (stderr) console.log("STDERR:", stderr);
   proc.kill();
   process.exit(fail > 0 ? 1 : 0);
 }, 5000);
+
+// 逐行解析响应
+let buffer = "";
+proc.stdout.on("data", (d) => {
+  buffer += d.toString();
+  let idx;
+  while ((idx = buffer.indexOf("\n")) >= 0) {
+    const line = buffer.slice(0, idx).trim();
+    buffer = buffer.slice(idx + 1);
+    if (line) handleLine(line);
+  }
+});
