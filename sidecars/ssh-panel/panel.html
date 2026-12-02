@@ -145,6 +145,7 @@
     animation: pop .16s var(--ease-out);
   }
   .menu.left { right: auto; left: 0; transform-origin: top left; }
+  .menu.ctx { position: fixed; top: 0; left: 0; right: auto; transform-origin: top left; z-index: 90; }
   @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.95); } }
   .menu button {
     display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px;
@@ -230,12 +231,15 @@
   /* ---------- workspace ---------- */
   .workspace { display: flex; flex-direction: column; width: 100%; max-width: 100%; min-width: 0; min-height: 0; padding: 12px 14px 14px; gap: 10px; overflow: hidden; }
   .topbar {
-    display: flex; align-items: center; gap: 10px; min-height: 44px; padding-bottom: 8px;
+    display: flex; align-items: center; gap: 8px; min-height: 30px; padding-bottom: 6px;
     border-bottom: 1px solid var(--border-soft);
   }
-  .host { min-width: 0; }
-  .host h2 { margin: 0; font-size: 15.5px; font-weight: 700; letter-spacing: -.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .host-line { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; }
+  .host { min-width: 0; display: flex; align-items: center; }
+  .host-addr {
+    font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: -.01em;
+    color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .host-addr.empty { color: var(--muted); font-weight: 500; }
   .addr {
     font-family: var(--mono); font-size: 11px; padding: 1px 7px; border-radius: 5px;
     border: 1px solid var(--border); background: var(--surface); color: var(--muted);
@@ -292,6 +296,8 @@
   .term-tools { display: flex; align-items: center; gap: 2px; margin-left: auto; padding-bottom: 4px; padding-left: 6px; flex: 0 0 auto; }
   .term-tools .icon-btn { width: 28px; height: 26px; color: var(--term-muted); font-size: 13px; }
   .term-tools .icon-btn:hover, .term-tools .icon-btn[aria-expanded="true"] { background: var(--term-tab); color: var(--term-text); }
+  .term-tools .icon-btn.active-toggle { background: var(--term-tab); color: #93c5fd; }
+  .term-tools .icon-btn:disabled { opacity: .35; cursor: default; }
   .term-tools .menu { --surface: #151c27; --border: #263246; --border-soft: #1d2738; --hover: #1e2838; --text: #e6edf3; --muted: #94a3b8; --faint: #64748b; color: var(--text); }
 
   .output {
@@ -367,13 +373,14 @@
   @keyframes dialogPop { from { opacity: 0; transform: scale(.96); } }
   dialog::backdrop { background: rgba(9, 13, 22, .52); backdrop-filter: blur(3px); animation: backdropIn .18s var(--ease-out); }
   @keyframes backdropIn { from { opacity: 0; } }
-  .d-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 18px; border-bottom: 1px solid var(--border-soft); flex: none; }
-  .d-head h2 { margin: 0; font-size: 14.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .d-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px 18px; border-bottom: 1px solid var(--border-soft); flex: none; }
+  .d-head h2 { margin: 0; font-size: 14.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 0 auto; max-width: 60%; }
+  .d-inline-sub { flex: 1 1 auto; min-width: 0; margin-left: 0; font-size: 11.5px; font-family: var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .d-head-tools { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; }
   .d-head-actions { display: flex; align-items: center; gap: 2px; }
   .d-head > .icon-btn { margin-left: auto; }
   .d-sub { margin: 0; padding: 8px 18px 0; font-size: 11.5px; font-family: var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
-  .d-body { padding: 14px 18px 14px; overflow: auto; flex: 1; min-height: 0; }
+  .d-body { padding: 12px 18px 14px; overflow: auto; flex: 1; min-height: 0; }
   .form-body { display: flex; flex-direction: column; gap: 12px; }
   .field { display: flex; flex-direction: column; gap: 5px; }
   .field-row { display: grid; grid-template-columns: 1fr 96px; gap: 10px; }
@@ -617,26 +624,7 @@
     <header class="topbar">
       <button id="navBtn" class="icon-btn nav-btn" title="服务器列表">☰</button>
       <div class="host">
-        <h2 id="hostTitle">未选择服务器</h2>
-        <div class="host-line">
-          <span id="hostAddress">从左侧选择一台服务器开始</span>
-          <span id="healthTag" class="health-tag" hidden></span>
-        </div>
-      </div>
-      <div class="actions" id="serverActions" hidden>
-        <button id="filesToggleBtn" class="btn" title="切换右侧文件目录"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="lbl">文件目录</span></button>
-        <button id="healthBtn" class="btn" title="检测连通性"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span class="lbl">健康检查</span></button>
-        <button id="startSessionBtn" class="btn primary" title="新建持久化会话（保留 cd、环境变量）"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span class="lbl">新会话</span></button>
-        <div class="menu-wrap">
-          <button class="icon-btn" data-menu="serverMenu" title="服务器设置" aria-haspopup="menu" aria-expanded="false">⋯</button>
-          <div class="menu" id="serverMenu" role="menu" hidden>
-            <button id="credBtn" role="menuitem"><span class="mi">⚿</span><span>登录凭据<span class="desc">全局密码 / 私钥</span></span></button>
-            <button id="editBtn" role="menuitem"><span class="mi">✎</span>编辑服务器</button>
-            <button id="copyAddrBtn" role="menuitem"><span class="mi">⧉</span>复制地址</button>
-            <hr>
-            <button id="deleteBtn" role="menuitem" class="danger"><span class="mi">✕</span>删除服务器</button>
-          </div>
-        </div>
+        <span id="hostAddress" class="host-addr">未选择服务器</span>
       </div>
     </header>
 
@@ -646,6 +634,8 @@
           <div id="tabStrip" class="tab-strip"></div>
           <button id="tabAdd" class="tab-add" title="新建会话" hidden>＋</button>
           <div class="term-tools">
+            <button id="filesToggleBtn" class="icon-btn" title="文件目录"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+            <button id="healthBtn" class="icon-btn" title="检测连通性"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></button>
             <button id="historyBtn" class="icon-btn" title="命令历史"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></button>
             <div class="menu-wrap">
               <button class="icon-btn" data-menu="termMenu" title="终端选项" aria-haspopup="menu" aria-expanded="false">⋯</button>
@@ -721,6 +711,7 @@
 <dialog id="sheet">
   <div class="d-head">
     <h2 id="sheetTitle"></h2>
+    <span id="sheetInlineSub" class="d-inline-sub" hidden></span>
     <div class="d-head-tools">
       <div id="sheetHeadActions" class="d-head-actions"></div>
       <button type="button" class="icon-btn" id="sheetX" title="关闭"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
@@ -732,6 +723,13 @@
 </dialog>
 
 <div class="toasts" id="toasts"></div>
+
+<div class="menu ctx" id="serverCtxMenu" role="menu" hidden>
+  <button id="ctxCredBtn" role="menuitem"><span class="mi">⚿</span><span>登录凭据<span class="desc">全局密码 / 私钥</span></span></button>
+  <button id="ctxEditBtn" role="menuitem"><span class="mi">✎</span>编辑服务器</button>
+  <hr>
+  <button id="ctxDeleteBtn" role="menuitem" class="danger"><span class="mi">✕</span>删除服务器</button>
+</div>
 
 <script>
 (() => {
@@ -855,6 +853,34 @@
     // 点击菜单项或菜单外部都关闭
     if (e.target.closest(".menu button") || !e.target.closest(".menu")) closeMenus();
   });
+
+  /* ---------------- server context menu (right click) ---------------- */
+  let ctxServer = null;
+
+  function closeServerCtx() {
+    const m = $("#serverCtxMenu");
+    if (m && !m.hidden) m.hidden = true;
+  }
+
+  function openServerCtx(e, s) {
+    ctxServer = s;
+    closeMenus();
+    const m = $("#serverCtxMenu");
+    m.hidden = false;
+    const pad = 6;
+    const r = m.getBoundingClientRect();
+    let x = e.clientX;
+    let y = e.clientY;
+    if (x + r.width > window.innerWidth - pad) x = Math.max(pad, window.innerWidth - r.width - pad);
+    if (y + r.height > window.innerHeight - pad) y = Math.max(pad, window.innerHeight - r.height - pad);
+    m.style.left = x + "px";
+    m.style.top = y + "px";
+  }
+
+  document.addEventListener("click", () => closeServerCtx());
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeServerCtx(); });
+  document.addEventListener("scroll", () => closeServerCtx(), true);
+  window.addEventListener("resize", () => closeServerCtx());
 
   /* ---------------- terminal output ---------------- */
   const output = $("#output");
@@ -1175,6 +1201,11 @@
         item.appendChild(info);
 
         item.addEventListener("click", () => { selectServer(s); setDrawer(false); });
+        item.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openServerCtx(e, s);
+        });
         box.appendChild(item);
       }
     }
@@ -1214,22 +1245,20 @@
 
   function renderActiveServer() {
     const s = state.activeServer;
-    $("#hostTitle").textContent = s ? s.name : "未选择服务器";
     const addr = $("#hostAddress");
-    addr.textContent = "";
     if (s) {
-      const chip = btn(addrOf(s), "addr", () => copyText(addrOf(s)), "点击复制地址" + (s.identityFile ? "\n私钥：" + s.identityFile : ""));
-      addr.appendChild(chip);
-      if (s.identityFile) addr.appendChild(el("span", "health-tag", "🔑 密钥"));
+      addr.textContent = (s.user || "root") + "@" + (s.hostname || s.name);
+      addr.title = addrOf(s);
+      addr.classList.remove("empty");
     } else {
-      addr.textContent = state.servers.length ? "从左侧选择一台服务器开始" : "先添加一台服务器";
+      addr.textContent = state.servers.length ? "未选择服务器" : "还没有服务器";
+      addr.title = "";
+      addr.classList.add("empty");
     }
-    const tag = $("#healthTag");
-    const h = s ? state.health[s.name] : null;
-    tag.hidden = !h;
-    tag.className = "health-tag " + (h || "");
-    tag.textContent = h === "online" ? "● 在线" : h === "offline" ? "● 不可达" : h === "checking" ? "检测中…" : "";
-    $("#serverActions").hidden = !s;
+    const filesBtn = $("#filesToggleBtn");
+    const hBtn = $("#healthBtn");
+    if (filesBtn) filesBtn.disabled = !s;
+    if (hBtn) hBtn.disabled = !s;
     renderConsoleState();
   }
 
@@ -1341,8 +1370,6 @@
     const s = state.activeServer;
     if (!s) return Promise.resolve(null);
     if (connecting.has(s.name)) return connecting.get(s.name);
-    const b = $("#startSessionBtn");
-    b.disabled = true;
     const task = (async () => {
       try {
         const r = await api("/api/sessions/start", { method: "POST", body: { server: s.name } });
@@ -1360,7 +1387,6 @@
         return null;
       } finally {
         connecting.delete(s.name);
-        b.disabled = false;
         renderSessions();
         renderConsoleState();
         if (state.activeServer && state.activeServer.name === s.name) $("#cmdInput").focus();
@@ -1654,8 +1680,13 @@
     if (sheet.open) closeSheet();
     $("#sheetTitle").textContent = opts.title || "";
     const sub = $("#sheetSub");
-    sub.hidden = !opts.sub;
-    sub.textContent = opts.sub || "";
+    const inlineSub = $("#sheetInlineSub");
+    const inline = !!(opts.inlineSub && opts.sub);
+    inlineSub.hidden = !inline;
+    inlineSub.textContent = inline ? opts.sub : "";
+    inlineSub.title = inline ? opts.sub : "";
+    sub.hidden = !(opts.sub && !inline);
+    sub.textContent = !opts.sub || inline ? "" : opts.sub;
     sheet.classList.toggle("wide", !!opts.wide);
     const body = $("#sheetBody");
     body.textContent = "";
@@ -1956,8 +1987,8 @@
     }
   }
 
-  async function editServer() {
-    const s = state.activeServer;
+  async function editServer(srv) {
+    const s = srv || state.activeServer;
     if (!s) return;
     const creds = await loadCredentialList();
     openDialog("编辑服务器", serverFields(s, creds), async (v) => {
@@ -1995,20 +2026,23 @@
     }, "保存", { onReady: (inputs, wrappers) => wireServerCredentialToggle(inputs, wrappers, creds) });
   }
 
-  async function deleteServer() {
-    const s = state.activeServer;
+  async function deleteServer(srv) {
+    const s = srv || state.activeServer;
     if (!s) return;
     const ok = await confirmAsk("删除服务器",
       "确定删除 <b>" + esc(s.name) + "</b>？<br>只删除本地保存的配置，不会影响远程主机。", "删除", true);
     if (!ok) return;
     try {
       await api("/api/servers", { method: "DELETE", body: { name: s.name } });
-      state.activeServer = null;
-      state.activeSession = null;
+      const wasActive = !!(state.activeServer && state.activeServer.name === s.name);
+      if (wasActive) {
+        state.activeServer = null;
+        state.activeSession = null;
+      }
       await loadServers();
       await loadSessions();
       renderSessions();
-      renderWelcome();
+      if (wasActive) renderWelcome();
       toast("已删除 " + s.name, "ok");
     } catch (e) {
       toast("删除失败：" + e.message, "err");
@@ -2301,10 +2335,11 @@
     const SVG_DL = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0-4-4m4 4 4-4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>';
 
     if (metaSize !== null && metaSize > PREVIEW_MAX_BYTES) {
-      const metaSub = [remotePath, fmtBytes(metaSize), item?.permissions, item?.mtime].filter(Boolean).join("\u00A0\u00A0\u00A0");
+      const metaSub = [filename, fmtBytes(metaSize), item?.permissions, item?.mtime].filter(Boolean).join("\u00A0\u00A0");
       openSheet({
-        title: filename,
+        title: "",
         sub: metaSub,
+        inlineSub: true,
         wide: true,
         headActions: [
           { svg: SVG_DL, title: "下载文件", onClick: () => downloadRemoteFile(remotePath, filename) },
@@ -2341,10 +2376,11 @@
       }
       headActions.push({ svg: SVG_DL, title: "下载文件", onClick: () => downloadRemoteFile(remotePath, filename) });
 
-      const metaSub = [r.path || remotePath, fmtBytes(bytes.length), item?.permissions, item?.mtime].filter(Boolean).join("\u00A0\u00A0\u00A0");
+      const metaSub = [filename, fmtBytes(bytes.length), item?.permissions, item?.mtime].filter(Boolean).join("\u00A0\u00A0");
       openSheet({
-        title: filename,
+        title: "",
         sub: metaSub,
+        inlineSub: true,
         wide: true,
         headActions,
         body: (b) => {
@@ -2502,13 +2538,11 @@
   $("#refreshBtn").addEventListener("click", () => refreshAll().then(() => toast("已刷新")));
   $("#addBtn").addEventListener("click", addServer);
   $("#importSshBtn").addEventListener("click", importFromSshConfig);
-  $("#editBtn").addEventListener("click", editServer);
-  $("#deleteBtn").addEventListener("click", deleteServer);
-  $("#credBtn").addEventListener("click", editCredential);
-  $("#copyAddrBtn").addEventListener("click", () => state.activeServer && copyText(addrOf(state.activeServer)));
+  $("#ctxEditBtn").addEventListener("click", () => { const s = ctxServer; closeServerCtx(); if (s) editServer(s); });
+  $("#ctxDeleteBtn").addEventListener("click", () => { const s = ctxServer; closeServerCtx(); if (s) deleteServer(s); });
+  $("#ctxCredBtn").addEventListener("click", () => { closeServerCtx(); editCredential(); });
   $("#healthBtn").addEventListener("click", () => healthCheck());
   $("#healthAllBtn").addEventListener("click", healthAll);
-  $("#startSessionBtn").addEventListener("click", startSession);
   $("#tabAdd").addEventListener("click", startSession);
   $("#closeAllBtn").addEventListener("click", closeAllSessions);
   $("#clearBtn").addEventListener("click", clearLog);
