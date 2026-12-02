@@ -99,7 +99,12 @@ function decrypt(stored) {
 /* ---------------- 存储 ---------------- */
 function readJson(file, def) {
   if (!fs.existsSync(file)) return def;
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return def; }
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch {
+    // 文件存在但损坏：备份为 .corrupt 再返回默认值，避免后续 saveJson 直接覆盖导致数据丢失
+    try { fs.renameSync(file, file + ".corrupt"); } catch {}
+    return def;
+  }
 }
 function writeJson(file, obj) {
   const tmp = file + "." + randomUUID() + ".tmp";
@@ -253,6 +258,8 @@ function checkCommand(cmd) {
 }
 
 const MAX_STREAM_BUF_CHARS = 131072;
+// 单个 HTTP 请求体上限：覆盖 10MB 文件传输的 base64（约 13.4MB）并留余量
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
 function appendBounded(buf, chunk, maxChars = MAX_STREAM_BUF_CHARS) {
   const next = buf + chunk;
   if (next.length <= maxChars) return next;
@@ -394,6 +401,19 @@ function readPrivateKey(file, passphrase) {
 }
 
 let knownHostsCache = null;
+let knownHostsMtime = -1;
+// 加载 known_hosts 缓存；文件 mtime 变化（含被外部修改）时重新读取，避免陈旧缓存
+function loadKnownHosts() {
+  try {
+    const st = fs.statSync(KNOWN_HOSTS_FILE);
+    if (knownHostsCache && st.mtimeMs === knownHostsMtime) return knownHostsCache;
+    knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
+    knownHostsMtime = st.mtimeMs;
+    return knownHostsCache;
+  } catch {
+    return knownHostsCache || {};
+  }
+}
 function matchKnownHostPattern(patternField, host, port = 22) {
   const pNum = Number(port) || 22;
   const target = pNum === 22 ? host : `[${host}]:${pNum}`;
@@ -425,7 +445,7 @@ function createHostVerifier(host, port = 22) {
       const buf = Buffer.isBuffer(key) ? key : Buffer.from(String(key));
       const fp = createHash("sha256").update(buf).digest("base64");
       const rawB64 = buf.toString("base64");
-      if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
+      loadKnownHosts();
       if (knownHostsCache[hostId]) {
         const ok = knownHostsCache[hostId] === fp;
         if (!ok) console.warn(`[codex-ssh] 主机密钥指纹不匹配 (${hostId})，已拒绝连接！`);
@@ -731,8 +751,7 @@ class PersistentSession {
   _processBuffer() {
     const cur = this.current;
     if (!cur) return;
-    const re = new RegExp("\\n?" + DONE_MARK + cur.id + "_(\\d+)_([\\s\\S]*?)__END\\r?\\n?");
-    const m = re.exec(this.buffer);
+    const m = cur.doneRe.exec(this.buffer);
     if (!m) return;
 
     const stdout = stripEchoAndPrompt(cleanTerminalText(this.buffer.slice(0, m.index)), cur.cmd);
@@ -789,7 +808,12 @@ class PersistentSession {
 
   run(cmd, timeout = 30000) {
     return new Promise((resolve) => {
-      this.queue.push({ id: randomUUID().slice(0, 8), cmd, timeout, resolve, startAt: Date.now() });
+      const id = randomUUID().slice(0, 8);
+      this.queue.push({
+        id, cmd, timeout, resolve, startAt: Date.now(),
+        // 预计算结束标记正则，避免每个数据事件都重新编译
+        doneRe: new RegExp("\\n?" + DONE_MARK + id + "_(\\d+)_([\\s\\S]*?)__END\\r?\\n?"),
+      });
       this._drain();
     });
   }
@@ -883,6 +907,7 @@ class PersistentSession {
 /* ---------------- 会话池 ---------------- */
 const SESSION_POOL = new Map();
 const SESSION_ALIAS = new Map();   // 短别名（s1、s2…）-> 完整 session id
+const SESSION_ID_ALIAS = new Map(); // 完整 session id -> 短别名（反向索引，O(1) 查找）
 
 // 给新会话分配一个稳定短别名，方便 MCP 侧少传长 id
 function nextAlias() {
@@ -891,10 +916,22 @@ function nextAlias() {
   return "s" + n;
 }
 function bindAlias(alias, id) {
-  if (alias) SESSION_ALIAS.set(String(alias), id);
+  if (alias) {
+    SESSION_ALIAS.set(String(alias), id);
+    SESSION_ID_ALIAS.set(id, String(alias));
+  }
 }
 function unbindAlias(id) {
-  for (const [alias, target] of SESSION_ALIAS) if (target === id) SESSION_ALIAS.delete(alias);
+  const alias = SESSION_ID_ALIAS.get(id);
+  if (alias) {
+    SESSION_ALIAS.delete(alias);
+    SESSION_ID_ALIAS.delete(id);
+  } else {
+    for (const [a, target] of SESSION_ALIAS) if (target === id) SESSION_ALIAS.delete(a);
+  }
+}
+function aliasForId(id) {
+  return SESSION_ID_ALIAS.get(id) || "";
 }
 // 接受完整 id、短别名，或 id 前缀；返回 session 对象
 function findSession(ref) {
@@ -1181,6 +1218,16 @@ async function resolveRemotePath(sftp, session, inputPath) {
   return p;
 }
 
+// 校验作为子项的目录/文件名，防止绝对路径与 .. 逃逸出目标目录
+function safeChildName(name) {
+  const n = String(name ?? "").trim();
+  if (!n) return { error: "名称不能为空" };
+  if (n === "." || n === ".." || n.startsWith("/") || n.includes("/") || n.includes("\\")) {
+    return { error: "名称不能是绝对路径，也不能包含路径分隔符或 . / .." };
+  }
+  return { value: n };
+}
+
 async function resolveDeletionTarget(sftp, session, inputPath) {
   const expanded = (await resolveRemotePath(sftp, session, inputPath)).replace(/\/+$/, "");
   const slash = expanded.lastIndexOf("/");
@@ -1331,8 +1378,17 @@ const server = http.createServer((req, res) => {
   if (method === "options") { res.writeHead(204); res.end(); return; }
 
   let body = "";
-  req.on("data", (c) => { body += c; });
+  let bodyTooLarge = false;
+  req.on("data", (c) => {
+    if (bodyTooLarge) return;
+    body += c;
+    if (body.length > MAX_BODY_BYTES) {
+      body = body.slice(0, MAX_BODY_BYTES);
+      bodyTooLarge = true;
+    }
+  });
   req.on("end", async () => {
+    if (bodyTooLarge) return json(res, { ok: false, error: "请求体过大（上限 " + Math.round(MAX_BODY_BYTES / (1024 * 1024)) + "MB）" }, 413);
     let b = {};
     try { b = body ? JSON.parse(body) : {}; } catch { return json(res, { ok: false, error: "JSON 解析失败" }); }
     try {
@@ -1708,7 +1764,7 @@ const server = http.createServer((req, res) => {
             });
             audit({ type: "session", server: sess.serverName, command: b.command, session: b.session, ok: result.ok, code: result.code, ms: result.ms || 0, source, tool });
             r = { ok: true, ...result };
-            r.alias = [...SESSION_ALIAS].find(([, target]) => target === sess.id)?.[0] || "";
+            r.alias = aliasForId(sess.id);
             if (source !== "panel") {
               pushConsole({
                 source, tool, kind: "session", server: sess.serverName,
@@ -1724,7 +1780,7 @@ const server = http.createServer((req, res) => {
         const list = [];
         for (const [id, s] of SESSION_POOL) {
           if (b.server && s.serverName !== b.server) continue;
-          const alias = [...SESSION_ALIAS].find(([, target]) => target === id)?.[0] || "";
+          const alias = aliasForId(id);
           list.push({
             id, alias, server: s.serverName, name: s.name, state: s.state, cwd: s.cwd,
             commandCount: s.commandCount, age: Date.now() - s.createdAt,
@@ -1749,7 +1805,7 @@ const server = http.createServer((req, res) => {
           case "status":
             r = { ok: true, activeSessions: SESSION_POOL.size, sessionIds: [...SESSION_POOL.keys()], aliases: Object.fromEntries(SESSION_ALIAS) }; break;
           case "reconnect":
-            for (const s of SESSION_POOL.values()) { try { await s.ensureReady(); } catch {} }
+            await Promise.allSettled([...SESSION_POOL.values()].map((s) => s.ensureReady()));
             r = { ok: true, reconnected: SESSION_POOL.size }; break;
           case "disconnect":
             {
@@ -1845,15 +1901,16 @@ const server = http.createServer((req, res) => {
       } else if (p === "/api/files/mkdir" && method === "post") {
         const srvName = String(b.server || "");
         const parentPath = String(b.path ?? b.remoteDir ?? "");
-        const name = String(b.name ?? "");
-        if (!srvName || !name) return json(res, { ok: false, error: "缺少 server 或目录名称 name" }, 400);
+        const nameCheck = safeChildName(b.name);
+        if (!srvName) return json(res, { ok: false, error: "缺少 server 参数" }, 400);
+        if (nameCheck.error) return json(res, { ok: false, error: nameCheck.error }, 400);
         let ctx;
         try {
           ctx = await getSftpContext(srvName, b);
           const { sftp, session } = ctx;
           const resolvedParent = await resolveRemotePath(sftp, session, parentPath);
           const absParent = await sftpRealpath(sftp, resolvedParent);
-          const targetDir = name.startsWith("/") ? name : path.posix.join(absParent, name);
+          const targetDir = path.posix.join(absParent, nameCheck.value);
           await new Promise((resolve, reject) => {
             sftp.mkdir(targetDir, (err) => (err ? reject(err) : resolve()));
           });
@@ -1986,7 +2043,7 @@ const server = http.createServer((req, res) => {
         const portNum = b.port !== undefined && b.port !== "" ? Number(b.port) : null;
         if (!host) r = { ok: false, error: "缺少 host" };
         else {
-          if (!knownHostsCache) knownHostsCache = readJson(KNOWN_HOSTS_FILE, {});
+          loadKnownHosts();
           let removedStore = 0;
           if (portNum) {
             const k = `${host}:${portNum}`;
