@@ -16,7 +16,7 @@ mcp-server.mjs ──HTTP──▶ sidecars/ssh-panel/server.mjs (127.0.0.1:1876
 - 数据目录：`~/.codex-ssh-manager/`
   - `servers.json`：服务器配置（含 `group`、`credentialId`）
   - `credentials.json`：加密后的凭据角色
-  - `history-YYYY-MM.jsonl`：按月追加的命令历史，长期保留
+  - `history-YYYY-MM.jsonl`：按月追加的命令历史，按月限容（每月 5000 条、保留 12 个月，启动与每小时裁剪）
   - `audit.log`：服务器 / 凭据 / 命令审计日志
 - 旧版 `history.json` 会在首次启动时自动迁移为按月文件，并重命名为 `history.json.migrated`。
 

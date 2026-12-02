@@ -48,7 +48,7 @@ const DATA_DIR = process.env.CODEX_SSH_DATA_DIR
 const SERVERS_FILE = path.join(DATA_DIR, "servers.json");
 const CREDS_FILE = path.join(DATA_DIR, "credentials.json");
 const AUDIT_LOG = path.join(DATA_DIR, "audit.log");
-// 历史按自然月追加写入，长期保留；旧的 history.json 会在启动时自动迁移一次。
+// 历史按自然月追加写入，按 MAX_HISTORY_* 限容保留；旧的 history.json 会在启动时自动迁移一次。
 const LEGACY_HISTORY_FILE = path.join(DATA_DIR, "history.json");
 const KNOWN_HOSTS_FILE = path.join(DATA_DIR, "known_hosts.json");
 const HISTORY_FILE_RE = /^history-\d{4}-\d{2}\.jsonl$/;
@@ -282,7 +282,7 @@ function shQuote(str) {
 function audit(entry) {
   try { fs.appendFileSync(AUDIT_LOG, JSON.stringify({ at: Date.now(), ...entry }) + "\n"); } catch {}
 }
-/* ---------------- 长期命令历史（按月 JSONL，永不截断） ---------------- */
+/* ---------------- 长期命令历史（按月 JSONL，按 MAX_HISTORY_* 限容） ---------------- */
 function historyFileFor(at = Date.now()) {
   const d = new Date(at);
   return path.join(DATA_DIR, `history-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}.jsonl`);
