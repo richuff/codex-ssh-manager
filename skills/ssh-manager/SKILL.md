@@ -28,7 +28,7 @@ credential returns a clear "no credential" error.
 | `ssh_batch` | Run several **read-only** commands in one call, each with its own exit code |
 | `ssh_connection_status` | Inspect / reconnect / disconnect / clean up the connection pool |
 | `ssh_history` | Read persistent command history, including earlier Codex tool calls |
-| `ssh_upload` / `ssh_download` | SFTP transfer (not available in this trimmed build) |
+| `ssh_upload` / `ssh_download` | SFTP file transfer (`{ server, localPath, remotePath }` / `{ server, remotePath, localPath }`) |
 
 ### Prefer aliases over long ids
 
