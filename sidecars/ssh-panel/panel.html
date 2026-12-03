@@ -604,9 +604,6 @@
             <button id="healthAllBtn" role="menuitem"><span class="mi">♡</span><span>全部健康检查<span class="desc">依次检测所有服务器连通性</span></span></button>
             <hr>
             <button id="importSshBtn" role="menuitem"><span class="mi">⇣</span><span>从 ~/.ssh/config 导入<span class="desc">按需导入一次，平时不读取本机 SSH 配置</span></span></button>
-            <hr>
-            <button id="sessionsBtn2" role="menuitem"><span class="mi">☰</span>管理所有会话</button>
-            <button id="historyBtn2" role="menuitem"><span class="mi">↺</span>命令历史</button>
           </div>
         </div>
       </div>
@@ -2555,9 +2552,7 @@
   $("#closeAllBtn").addEventListener("click", closeAllSessions);
   $("#clearBtn").addEventListener("click", clearLog);
   $("#historyBtn").addEventListener("click", openHistory);
-  $("#historyBtn2").addEventListener("click", openHistory);
   $("#sessionsBtn").addEventListener("click", openSessionsSheet);
-  $("#sessionsBtn2").addEventListener("click", openSessionsSheet);
   $("#navBtn").addEventListener("click", () => setDrawer(true));
   $("#scrim").addEventListener("click", () => setDrawer(false));
   $("#filesToggleBtn").addEventListener("click", () => setFilesOpen(!filesOpen));
