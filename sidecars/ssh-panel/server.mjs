@@ -1702,12 +1702,12 @@ const server = http.createServer((req, res) => {
         const source = String(b.source || "panel");
         const tool = String(b.tool || "");
         // 只读判定：
-        // - 重定向到文件（>、>>、| tee）视为写操作；但 `2>&1` 这类仅重定向 stderr 的不算。
-        // - 写操作动词（rm/mv/cp/...、sudo、apt、git commit 等）在命令开头、`;`/`&`/`|`/换行
-        //   之后，以及 `(` 与反引号之后都拦截——`(` 覆盖裸子 shell `(rm foo)`、命令替换
-        //   `$(rm foo)`、进程替换 `<(rm foo)`，反引号覆盖 `` `rm foo` ``，否则这些会绕过
-        //   只读限制执行写操作。避免把 `grep rm`、`$(date)`、`(cd x && ls)` 这类只读命令误杀。
-        const READONLY_WRITE_RE = /(>>?(?!&)|\|\s*tee\b)|(?:^|[;&|\n(]\s*|`\s*)(?:rm|mv|cp|dd|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|git\s+(?:commit|push|reset|checkout|merge|rebase|clean|stash\s+drop)|apt(?:-get)?|yum|dnf|pip\s+install|npm\s+i(?:nstall)?|kill|pkill|systemctl|service|sudo)\b/i;
+        // - 重定向到文件（>、>>、| tee）与 find -delete 视为写操作；但 2>&1 这类仅重定向 stderr 的不算。
+        // - 写操作动词（rm/mv/cp/...、sudo、apt、git commit 等）在命令开头、分号/&/竖线/换行
+        //   之后，以及圆括号、反引号、-exec、xargs 之后都拦截——覆盖裸子 shell、命令替换、
+        //   进程替换、find -exec rm、xargs rm 等绕过形式，否则这些会绕过只读限制执行写操作。
+        //   避免把 grep rm、$(date)、(cd x && ls)、find -name、find -exec echo 等只读命令误杀。
+        const READONLY_WRITE_RE = /(>>?(?!&)|\|\s*tee\b|-delete\b)|(?:^|[;&|\n(]\s*|`\s*|-exec\s+|xargs(?:\s+-[^\s]+)*\s+)(?:rm|mv|cp|dd|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|git\s+(?:commit|push|reset|checkout|merge|rebase|clean|stash\s+drop)|apt(?:-get)?|yum|dnf|pip\s+install|npm\s+i(?:nstall)?|kill|pkill|systemctl|service|sudo)\b/i;
 
         if (!name) r = { ok: false, error: "缺少 server 参数" };
         else if (!commands.length) r = { ok: false, error: "缺少 commands 参数（数组）" };
