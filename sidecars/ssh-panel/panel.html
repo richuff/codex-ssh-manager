@@ -1939,6 +1939,9 @@
   /* ---------------- right-sidebar file explorer & preview ---------------- */
   const FILE_PAGE_SIZE = 100;
   const PREVIEW_MAX_BYTES = 512 * 1024;
+  // 与后端 MAX_BODY_BYTES（16MB）对齐：上传以 base64 内联进请求体，
+  // base64 约为原文件的 4/3，留 JSON 开销余量后据此预判是否超限，避免大文件撞 413。
+  const MAX_UPLOAD_BODY_BYTES = 16 * 1024 * 1024;
   let filesOpen = (() => {
     try { return localStorage.getItem("codex_ssh_files_open") !== "0"; } catch { return true; }
   })();
@@ -2103,7 +2106,9 @@
       listEl.appendChild(row);
     }
 
-    if (!listEl.children.length) {
+    // 用 items.length 判断空目录：子目录里会先插入「上级目录」行，
+    // 此时 listEl.children.length 为 1，会漏掉空状态提示。
+    if (items.length === 0) {
       listEl.appendChild(el("p", "file-empty", "当前目录为空（可拖拽文件至此上传）"));
     }
     listEl.scrollTop = 0;
@@ -2270,6 +2275,13 @@
     const remoteDir = $("#filePathInput").value || currentFileDir || "~";
     let okCount = 0;
     for (const file of files) {
+      // 上传以 base64 内联进请求体，预先估算是否超过后端 16MB 上限，
+      // 避免大文件读取后才撞 413；超限提示改用流式 ssh_upload 工具。
+      const estBody = 4 * Math.ceil((file.size || 0) / 3) + 512;
+      if (estBody > MAX_UPLOAD_BODY_BYTES) {
+        toast("「" + file.name + "」超过上传上限（约 " + fmtBytes(MAX_UPLOAD_BODY_BYTES * 3 / 4) + "），请改用 ssh_upload 工具上传", "err");
+        continue;
+      }
       toast("正在上传 " + file.name + "…");
       try {
         const contentBase64 = await readFileAsBase64(file);
