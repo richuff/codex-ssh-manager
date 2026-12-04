@@ -64,13 +64,32 @@ const PANEL_FILE = path.join(__dirname, "panel.html");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 /* ---------------- 凭据加解密 ---------------- */
-const KEY = createHash("sha256")
-  .update([
-    process.env.USERNAME || process.env.USER || "user",
-    process.env.COMPUTERNAME || os.hostname(),
-    "codex-ssh-v2",
-  ].join("|"))
-  .digest();
+// 使用不依赖环境变量的 os.userInfo().username 与小写 os.hostname()，
+// 避免 Codex 沙箱（剥离 COMPUTERNAME）与 Windows 计划任务/终端之间密钥不一致。
+function deriveKey(user, host) {
+  return createHash("sha256").update([user, host, "codex-ssh-v2"].join("|")).digest();
+}
+const CANON_USER = (() => {
+  try { return os.userInfo().username || "user"; } catch { return process.env.USERNAME || process.env.USER || "user"; }
+})();
+const CANON_HOST = (os.hostname() || "localhost").toLowerCase();
+const KEY = deriveKey(CANON_USER, CANON_HOST);
+const FALLBACK_KEYS = (() => {
+  const seen = new Set([KEY.toString("hex")]);
+  const out = [];
+  const pairs = [
+    [process.env.USERNAME || process.env.USER || "user", process.env.COMPUTERNAME || os.hostname()],
+    [CANON_USER, CANON_HOST.toUpperCase()],
+    ["user", CANON_HOST],
+    ["user", CANON_HOST.toUpperCase()],
+  ];
+  for (const [u, h] of pairs) {
+    const k = deriveKey(u, h);
+    const hex = k.toString("hex");
+    if (!seen.has(hex)) { seen.add(hex); out.push(k); }
+  }
+  return out;
+})();
 
 function encrypt(text) {
   if (!text) return "";
@@ -80,21 +99,24 @@ function encrypt(text) {
   return "aes:" + Buffer.concat([iv, c.getAuthTag(), enc]).toString("base64");
 }
 
+function decryptWithKey(raw, key) {
+  const d = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  d.setAuthTag(raw.subarray(12, 28));
+  return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
+}
+
 function decrypt(stored) {
   if (!stored) return "";
   const i = stored.indexOf(":");
   const kind = i < 0 ? "" : stored.slice(0, i);
   const val = i < 0 ? stored : stored.slice(i + 1);
   if (kind === "aes") {
-    try {
-      const raw = Buffer.from(val, "base64");
-      const d = createDecipheriv("aes-256-gcm", KEY, raw.subarray(0, 12));
-      d.setAuthTag(raw.subarray(12, 28));
-      return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
-    } catch (e) {
-      console.error("[codex-ssh] 解密失败:", e.message);
-      return "";
+    const raw = Buffer.from(val, "base64");
+    for (const k of [KEY, ...FALLBACK_KEYS]) {
+      try { return decryptWithKey(raw, k); } catch {}
     }
+    console.error("[codex-ssh] 解密失败: 无法使用当前主机密钥解密");
+    return "";
   }
   // 兼容旧数据：b64 为历史回退的 base64；plain 为明文（原样返回，不做 base64 解码）
   if (kind === "b64") return Buffer.from(val, "base64").toString("utf8");
