@@ -1,63 +1,74 @@
-# SSH Manager (Codex 插件)
+English | [简体中文](README.zh-CN.md)
 
-基于 `agy-ssh` 架构改编的 Codex SSH 服务器管理插件：持久化 Shell 会话 + 13 个 MCP 工具 + 可内嵌到 Codex 的交互式看板（MCP App，也支持浏览器直连）。
+# SSH Manager (Codex Plugin)
 
-[docs/panel-preview.png]
+A Codex SSH server management plugin adapted from the `agy-ssh` architecture: persistent shell
+sessions, 13 MCP tools, and an interactive dashboard embedded in Codex (MCP App, also accessible
+directly in a browser).
 
-## 核心特性
+![dashboard](docs/panel-preview.png)
 
-- **持久化 Shell 会话**：`ssh2` 长连接 + 交互式 shell stream，跨命令保留 `cwd` / 环境变量，15s keepalive 掉线自动重连；点击服务器即自动连接并复用会话
-- **精简高效的 MCP 工具**：13 个 `ssh_*` 工具，支持会话短别名与批量只读命令；输出默认精简（stdout + 退出码），`verbose: true` 展开排障字段
-- **MCP App 交互式看板**：支持在 Codex 对话中以 `inline` / `fullscreen` 渲染或从右侧「打开」菜单直达，也可用 `http://127.0.0.1:<port>/` 浏览器打开；自动混排回显 Codex 执行的命令
-- **独立服务器清单与加密凭据**：密码使用 AES-256-GCM 加密保存在本机并支持凭据角色复用；需要时可从 `~/.ssh/config` 单次导入
-- **长期历史与安全防护**：命令按月追加到 `history-YYYY-MM.jsonl`（按月限容保留）；仅监听 `127.0.0.1`，内置危险命令拦截与审计日志
+## Highlights
 
-## 安装
+- **Persistent shell sessions**: long-lived `ssh2` connections with an interactive shell stream; `cwd` and environment variables survive across commands; 15s keepalive with automatic reconnect; clicking a server connects and reuses its session.
+- **Lean MCP tools**: 13 `ssh_*` tools with short session aliases and batch read-only commands; output is compact by default (stdout + exit code), and `verbose: true` expands diagnostic fields.
+- **Interactive MCP App dashboard**: renders inline or fullscreen in a Codex conversation, can be opened from the right-side "Open" menu, or opened in a browser at `http://127.0.0.1:<port>/`; Codex-executed commands are echoed in the timeline.
+- **Independent server list and encrypted credentials**: passwords are encrypted locally with AES-256-GCM and can be reused across credentials; optional one-time import from `~/.ssh/config`.
+- **Long-term history and safety**: commands are appended monthly to `history-YYYY-MM.jsonl` (bounded per month); the server listens only on `127.0.0.1` and includes dangerous-command blocking and an audit log.
 
-本仓库同时是一个本地插件市场（marketplace）和插件本体：
+## Install
+
+This repository is both a local plugin marketplace and the plugin itself:
 
 ```powershell
-codex plugin marketplace add D:\path\to\codex-ssh-manager
+codex plugin marketplace add path\to\codex-ssh-manager
 codex plugin add ssh-manager@codex-local
 ```
 
-验证安装：
+Verify the installation:
 
 ```powershell
-codex plugin list      # 应看到 ssh-manager installed, enabled
-codex mcp list         # 应看到 ssh-manager（由插件提供，cwd 指向插件根）
+codex plugin list      # should show ssh-manager installed, enabled
+codex mcp list         # should show ssh-manager (provided by the plugin, cwd at the plugin root)
 ```
 
-> **必须完全退出并重启 Codex Desktop**（包括托盘 / 后台进程），插件、MCP 工具与 MCP App 资源才会加载。
+> **Fully quit and restart Codex Desktop** (including tray/background processes) so the plugin,
+> MCP tools, and MCP App resources are loaded.
 >
-> 不需要再手写 `~/.codex/config.toml` 的 `[mcp_servers.ssh-manager]`；如果之前手写注册过，请用 `codex mcp remove ssh-manager` 删除，避免重复。
+> You no longer need to hand-write `[mcp_servers.ssh-manager]` in `~/.codex/config.toml`; if you
+> registered it manually before, remove it with `codex mcp remove ssh-manager` to avoid duplicates.
 
-### 认证与服务器清单说明
+### Authentication and server list
 
-插件只使用自己保存的凭据（密码或显式指定的私钥），**不会**读取 `~/.ssh/config`、回退到 `~/.ssh/id_*` 默认密钥，也不会使用 `SSH_AUTH_SOCK`。首次连接测试成功后会自动加密保存密码；需要导入本机配置时，点击看板右上角「⋯ → 从 ~/.ssh/config 导入」即可（仅导入一次）。
+The plugin uses only its own stored credentials (passwords or explicitly configured private keys).
+It does **not** read `~/.ssh/config`, fall back to `~/.ssh/id_*` default keys, or use `SSH_AUTH_SOCK`.
+A password is encrypted and saved automatically after the first successful connection test. To
+import local configuration, use "⋯ → Import from ~/.ssh/config" in the top-right of the dashboard
+(one-time import).
 
-## 快速使用
+## Quick start
 
-在 Codex 对话中直接输入：
+Type directly in a Codex conversation:
 
 ```text
-打开 SSH Manager 看板
-列出我配置的 SSH 服务器
-在 192.168.1.10 上开启持久化会话
-在会话 <session-id> 中执行：cd /tmp && ls -la
-执行健康检查：203.0.113.10
+Open the SSH Manager dashboard
+List my configured SSH servers
+Open a persistent session on 192.168.1.10
+Run in session <session-id>: cd /tmp && ls -la
+Run a health check on 203.0.113.10
 ```
 
-也可以在浏览器直接打开本地看板：`http://127.0.0.1:18762/`（具体端口以 `sidecars/ssh-panel/port.json` 为准）。
+You can also open the local dashboard directly in a browser: `http://127.0.0.1:18762/` (the actual
+port is in `sidecars/ssh-panel/port.json`).
 
-## 文档导航
+## Documentation
 
-| 文档 | 说明 |
-|------|------|
-| [看板与 MCP App](docs/dashboard.md) | 看板功能、Codex 调用回显机制、MCP App 握手与已知问题规避 |
-| [MCP 工具与协议](docs/mcp-tools.md) | 13 个 `ssh_*` 工具清单、精简输出原则、短别名与批量只读实测 |
-| [架构与开发指南](docs/development.md) | 系统架构、数据目录、本地调试与 `agy-ssh` 差异对比 |
+| Document | Description |
+|---|---|
+| [Dashboard and MCP App](docs/dashboard.md) | Dashboard features, Codex command echo, MCP App handshake, and known workarounds |
+| [MCP tools and protocol](docs/mcp-tools.md) | The 13 `ssh_*` tools, compact output principles, short aliases, and batch read-only usage |
+| [Architecture and development](docs/development.md) | System architecture, data directory, local debugging, and differences from `agy-ssh` |
 
 ## License
 
-MIT，基于 `richuff/agy-ssh` 架构改编。
+MIT, adapted from the `richuff/agy-ssh` architecture.
